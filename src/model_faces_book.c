@@ -2985,20 +2985,23 @@ void df_face_book_follow(df_face_book* book, dd_string path, df_faces_found_face
 	sys_mutex_unlock_exclusive(&book->rw);
 }
 
-void df_face_book_clear(df_face_book* book)
+bool df_face_book_clear(df_face_book* book, uint64_t expected_generation)
 {
-	if (df_face_book_is_read_only(book))
+	df_roster* empty = roster_alloc();
+	if (empty == NULL)
 	{
-		return;
+		return false;
 	}
 	sys_mutex_lock_exclusive(&book->rw);
-	df_roster* empty = roster_alloc();
-	if (empty != NULL)
+	if (book->generation != expected_generation || df_face_book_is_read_only(book))
 	{
-		empty->loaded_at = book->generation + 1u;
-		df_roster_release(book->roster);
-		book->roster = empty;
+		sys_mutex_unlock_exclusive(&book->rw);
+		df_roster_release(empty);
+		return false;
 	}
+	empty->loaded_at = book->generation + 1u;
+	df_roster_release(book->roster);
+	book->roster = empty;
 	picture_marks_array_free(&book->marks);
 	df_array_init(&book->marks, sizeof(df_picture_marks));
 	df_hash_clear(&book->marks_by_path);
@@ -3010,6 +3013,7 @@ void df_face_book_clear(df_face_book* book)
 	write.clear = true;
 	book_publish_locked(book, &write);
 	sys_mutex_unlock_exclusive(&book->rw);
+	return true;
 }
 
 /* ---- CSV (docs/faces.md#65-saving-and-moving-the-face-book) -------------------------------------------------- */

@@ -57,43 +57,61 @@ Unicode True
 
 ${StrStr} # Supportable for Install Sections and Functions
  
-Function un.CloseProgram
-  Exch $1
-  Push $0
-  Push $2
-  StrCpy $2 0
-  loop:
-    FindWindow $0 $1
-    IntCmp $0 0 done
-    IntCmp $2 50 done done
-      SendMessage $0 ${WM_CLOSE} 0 0
-    IntOp $2 $2 + 1
-    Sleep 100
-    Goto loop
-  done:
-  Pop $2
-  Pop $0
-  Pop $1
-FunctionEnd
+; A starting or exiting copy may have no window. Check the existing files
+; without creating or truncating either one before any payload is changed.
+!macro CheckExecutable EXE
+  ${If} ${FileExists} "$INSTDIR\${EXE}"
+    System::Call 'kernel32::CreateFileW(w "$INSTDIR\${EXE}", i 0x40000000, i 0, p 0, i 3, i 0, p 0) p.r1'
+    StrCmp $1 -1 locked
+    System::Call 'kernel32::CloseHandle(p r1)'
+  ${EndIf}
+!macroend
 
-Function .CloseProgram
-  Exch $1
+; A window can disappear before the process releases the executable. Hold the
+; process handle across the close request, and never force a refused close.
+!macro CloseDiffractor PREFIX
+Function ${PREFIX}CloseProgram
   Push $0
+  Push $1
   Push $2
-  StrCpy $2 0
-  loop:
-    FindWindow $0 $1
-    IntCmp $0 0 done
-    IntCmp $2 50 done done
-      SendMessage $0 ${WM_CLOSE} 0 0
-    IntOp $2 $2 + 1
-    Sleep 100
-    Goto loop
+  scan:
+    FindWindow $0 "DIFF_MAIN"
+    StrCmp $0 0 0 found
+    FindWindow $0 "LIBDESKTOP_MAIN_diffractor"
+    StrCmp $0 0 0 found
+    FindWindow $0 "libdesktop_next_diffractor"
+    StrCmp $0 0 preflight
+  found:
+    System::Call 'user32::GetWindowThreadProcessId(p r0, *i .r1) i.r2'
+    StrCmp $2 0 scan
+    System::Call 'kernel32::OpenProcess(i 0x00100000, i 0, i r1) p.r2'
+    StrCmp $2 0 blocked
+    System::Call 'user32::PostMessageW(p r0, i ${WM_CLOSE}, p 0, p 0) i.r1'
+  wait:
+    System::Call 'kernel32::WaitForSingleObject(p r2, i 5000) i.r1'
+    StrCmp $1 0 exited
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Please save your work and close Diffractor before continuing." /SD IDCANCEL IDRETRY wait
+    System::Call 'kernel32::CloseHandle(p r2)'
+    Abort
+  exited:
+    System::Call 'kernel32::CloseHandle(p r2)'
+    Goto scan
+  blocked:
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Could not wait for Diffractor to exit. Please close it before continuing." /SD IDCANCEL IDRETRY scan
+    Abort
+  preflight:
+    !insertmacro CheckExecutable "${PRODUCT32_EXE}"
+    !insertmacro CheckExecutable "${PRODUCT64_EXE}"
+    Goto done
+  locked:
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Cannot replace the program in $INSTDIR. Close Diffractor and check that the folder is writable." /SD IDCANCEL IDRETRY scan
+    Abort
   done:
   Pop $2
-  Pop $0
   Pop $1
+  Pop $0
 FunctionEnd
+!macroend
 
 
 ;--------------------------------
@@ -178,6 +196,9 @@ SetCompressorDictSize 128
 Icon "Diffractor.ico"
 XPStyle on
 RequestExecutionLevel user
+
+!insertmacro CloseDiffractor "."
+!insertmacro CloseDiffractor "un."
 
 VIProductVersion "${FILE_VERSION}"
 VIAddVersionKey ProductName "${PRODUCT_NAME}"
@@ -460,11 +481,6 @@ Section "Diffractor"
 	Var /GLOBAL PRODUCT_EXE
 	StrCpy $PRODUCT_EXE "${ARCH_EXE}"
 
-	; The running window is found by its class: DIFF_MAIN up to 1.27.2, LIBDESKTOP_MAIN_diffractor from 1.27.6
-	; onwards (per-app class so updating Diffractor never closes other libdesktop apps).
-	Push "DIFF_MAIN"
-	Call .CloseProgram
-	Push "LIBDESKTOP_MAIN_diffractor"
 	Call .CloseProgram
     
 	; Everything installed here is application data, never user data, and each release
@@ -495,6 +511,8 @@ Section "Diffractor"
 	File "..\exe\COPYING.GPLv3.txt"
 	File "..\exe\COPYING.LGPLv2.1.txt"
 	File "..\exe\LICENSE.libaom.txt"
+	File "..\exe\LICENSE.libtiff.txt"
+	File "..\exe\LICENSE.X3F.txt"
 	File "..\exe\PATENTS.libaom.txt"
 	File "..\exe\LICENSE.libfacedetection.txt"
 	File "..\exe\LICENSE.sface.txt"
@@ -609,12 +627,6 @@ FunctionEnd
 
 Section "Uninstall"
 
-	; ExecWait '"taskkill" /f /IM diffractor.exe' $0
-
-	; Both window classes, as the install section closes them.
-	Push "DIFF_MAIN"
-	Call un.CloseProgram
-	Push "LIBDESKTOP_MAIN_diffractor"
 	Call un.CloseProgram
 
 	; remove registry keys
@@ -656,6 +668,8 @@ Section "Uninstall"
 	Delete "$INSTDIR\COPYING.GPLv3.txt"
 	Delete "$INSTDIR\COPYING.LGPLv2.1.txt"
 	Delete "$INSTDIR\LICENSE.libaom.txt"
+	Delete "$INSTDIR\LICENSE.libtiff.txt"
+	Delete "$INSTDIR\LICENSE.X3F.txt"
 	Delete "$INSTDIR\PATENTS.libaom.txt"
 	Delete "$INSTDIR\LICENSE.libfacedetection.txt"
 	Delete "$INSTDIR\LICENSE.sface.txt"

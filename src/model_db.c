@@ -1697,18 +1697,84 @@ typedef struct df_rowid_blob
 	df_array bytes; /* uint8_t */
 } df_rowid_blob;
 
-void df_database_delete_face_records(const df_database* self)
+static bool stage_face_deletion(df_array* rewritten, int64_t rowid, dd_view_u8 properties)
+{
+	dd_view_u8 unused;
+	bool found = false;
+	if (df_metadata_find_blob_property(properties, (uint16_t)DF_CACHE_FACES, &unused, &found) != DD_OK)
+	{
+		return false;
+	}
+	if (!found)
+	{
+		return true;
+	}
+
+	df_rowid_blob* entry = (df_rowid_blob*)df_array_push(rewritten);
+	if (entry == NULL)
+	{
+		return false;
+	}
+	entry->rowid = rowid;
+	df_array_init(&entry->bytes, sizeof(uint8_t));
+	return df_metadata_replace_blob_property(properties, (uint16_t)DF_CACHE_FACES, false, df_bytes_empty(),
+	                                         &entry->bytes) == DD_OK;
+}
+
+static bool rewrite_face_rows(sqlite3* db, sqlite3_stmt* items, sqlite3_stmt* update)
+{
+	int64_t first = INT64_MIN;
+	for (;;)
+	{
+		df_array rewritten;
+		df_array_init(&rewritten, sizeof(df_rowid_blob));
+		int32_t read = 0;
+		int64_t last = first;
+		bool ok = sqlite3_bind_int64(items, 1, first) == SQLITE_OK;
+		while (ok && stmt_read(db, items, &ok))
+		{
+			read++;
+			last = sqlite3_column_int64(items, 0);
+			const dd_view_u8 properties = stmt_col_blob(db, items, 1, &ok);
+			ok = ok && stage_face_deletion(&rewritten, last, properties);
+		}
+		stmt_reset(db, items);
+
+		/* Finish the read before changing its table. Even on failure release the whole batch. */
+		for (size_t i = 0; i < rewritten.count; ++i)
+		{
+			df_rowid_blob* entry = (df_rowid_blob*)df_array_at(&rewritten, i);
+			if (ok)
+			{
+				const dd_view_u8 bytes = df_array_bytes(&entry->bytes);
+				ok = sqlite3_bind_blob64(update, 1, bytes.p, bytes.len, SQLITE_STATIC) == SQLITE_OK &&
+				     sqlite3_bind_int64(update, 2, entry->rowid) == SQLITE_OK && sqlite3_step(update) == SQLITE_DONE &&
+				     sqlite3_changes(db) == 1;
+				stmt_reset(db, update);
+			}
+			df_array_free(&entry->bytes);
+		}
+		df_array_free(&rewritten);
+		if (!ok || read < DF_FACE_DELETE_BATCH || last == INT64_MAX)
+		{
+			return ok;
+		}
+		first = last + 1;
+	}
+}
+
+bool df_database_delete_face_records(const df_database* self)
 {
 	LD_CHECK(is_db_thread(self));
 	if (!df_database_is_open(self))
 	{
-		return;
+		return false;
 	}
 
 	char select_sql[160];
 	snprintf(
 		select_sql, sizeof select_sql,
-		"select rowid, properties from item_properties where rowid > ? and properties IS NOT NULL order by rowid limit %d",
+		"select rowid, properties from item_properties where rowid >= ? and properties IS NOT NULL order by rowid limit %d",
 		(int)DF_FACE_DELETE_BATCH);
 	sqlite3_stmt* items = stmt_prepare(self->db, df_cs(select_sql));
 	sqlite3_stmt* update = stmt_prepare(self->db, df_cs("update item_properties set properties = ? where rowid = ?"));
@@ -1716,71 +1782,32 @@ void df_database_delete_face_records(const df_database* self)
 	{
 		stmt_finalize(self->db, &items);
 		stmt_finalize(self->db, &update);
-		return;
+		return false;
 	}
 
-	db_exec(self->db, "PRAGMA secure_delete = ON;");
-
-	if (db_begin(self->db))
+	bool ok = db_exec(self->db, "PRAGMA secure_delete = ON;") == SQLITE_OK && db_begin(self->db);
+	if (ok)
 	{
-		int64_t after = 0;
-		for (int32_t read = DF_FACE_DELETE_BATCH; read == DF_FACE_DELETE_BATCH;)
+		ok = rewrite_face_rows(self->db, items, update);
+		if (ok)
 		{
-			df_array rewritten;
-			df_array_init(&rewritten, sizeof(df_rowid_blob));
-			read = 0;
-			stmt_bind_i64(self->db, items, 1, after);
-
-			while (stmt_read(self->db, items, NULL))
-			{
-				read++;
-				after = sqlite3_column_int64(items, 0);
-				const dd_view_u8 properties = stmt_col_blob(self->db, items, 1, NULL);
-
-				dd_view_u8 unused;
-				bool found = false;
-				if (df_metadata_find_blob_property(properties, (uint16_t)DF_CACHE_FACES, &unused, &found) == DD_OK &&
-				    found)
-				{
-					df_array updated;
-					if (df_metadata_replace_blob_property(properties, (uint16_t)DF_CACHE_FACES, false,
-					                                      dd_view_u8_make(NULL, 0), &updated) == DD_OK)
-					{
-						df_rowid_blob* entry = (df_rowid_blob*)df_array_push(&rewritten);
-						if (entry != NULL)
-						{
-							entry->rowid = after;
-							entry->bytes = updated;
-						}
-						else
-						{
-							df_array_free(&updated);
-						}
-					}
-				}
-			}
-
-			stmt_reset(self->db, items);
-
-			for (size_t i = 0; i < rewritten.count; i++)
-			{
-				df_rowid_blob* entry = (df_rowid_blob*)df_array_at(&rewritten, i);
-				stmt_bind_blob(self->db, update, 1, df_array_bytes(&entry->bytes));
-				stmt_bind_i64(self->db, update, 2, entry->rowid);
-				stmt_exec(self->db, update);
-				stmt_reset(self->db, update);
-				df_array_free(&entry->bytes);
-			}
-			df_array_free(&rewritten);
+			ok = db_commit(self->db);
 		}
-
-		(void)db_commit(self->db);
+		else if (!sqlite3_get_autocommit(self->db))
+		{
+			db_exec(self->db, "ROLLBACK");
+		}
 	}
 
 	stmt_finalize(self->db, &items);
 	stmt_finalize(self->db, &update);
 	db_exec(self->db, "PRAGMA secure_delete = OFF;");
-	db_exec(self->db, "PRAGMA wal_checkpoint(TRUNCATE);");
+	if (ok && sqlite3_wal_checkpoint_v2(self->db, "main", SQLITE_CHECKPOINT_TRUNCATE, NULL, NULL) != SQLITE_OK)
+	{
+		db_trace_error(self->db, df_cs("sqlite3_wal_checkpoint_v2"));
+		return false;
+	}
+	return ok;
 }
 
 static dd_string face_writer_lock_name(dd_string path, dd_slice_u8 out)
@@ -1884,6 +1911,20 @@ static void write_faces_whole(df_database* self)
 	}
 	self->face_unsaved = true;
 	df_face_search_book_written(faces, false);
+}
+
+bool df_database_forget_face_book(df_database* self, uint64_t expected_generation)
+{
+	LD_CHECK(is_db_thread(self));
+	df_face_search* faces = df_index_state_faces(self->state);
+	if (!df_face_database_is_open(&self->face_db) || df_face_database_is_read_only(&self->face_db) ||
+	    !df_face_book_clear(&faces->book, expected_generation))
+	{
+		return false;
+	}
+	/* Commit before acknowledging Forget. The snapshot generation also supersedes queued older writes. */
+	write_faces_whole(self);
+	return !self->face_unsaved;
 }
 
 void df_database_write_faces(df_database* self, const df_book_write* write)
@@ -2419,10 +2460,15 @@ void df_database_perform_writes_batch(const df_database* self, df_array* writes)
 			"update item_properties set crc = null, phash = null, phash90 = null, phash180 = null, phash270 = null where folder=? and name=?"));
 	sqlite3_stmt* update_media_position =
 		stmt_prepare(self->db, df_cs("update item_properties set media_position = ? where folder=? and name=?"));
+	sqlite3_stmt* ensure_thumbnail_owner =
+		stmt_prepare(self->db, df_cs("insert into item_properties (folder, name, last_indexed) values (?, ?, ?) "
+	                                 "on conflict(folder, name) do nothing"));
 	sqlite3_stmt* insert_thumbnails = stmt_prepare(
 		self->db,
-		df_cs(
-			"insert or replace into item_thumbnails (folder, name, bitmap, cover_art, last_scanned) values (?, ?, ?, ?, ?)"));
+		df_cs("insert into item_thumbnails (folder, name, bitmap, cover_art, last_scanned) values (?, ?, ?, ?, ?) "
+	          "on conflict(folder, name) do update set bitmap = coalesce(excluded.bitmap, item_thumbnails.bitmap), "
+	          "cover_art = excluded.cover_art, last_scanned = case when excluded.bitmap is null "
+	          "then item_thumbnails.last_scanned else excluded.last_scanned end"));
 	sqlite3_stmt* update_properties =
 		stmt_prepare(self->db, df_cs("update item_properties set properties = ? where folder = ? and name = ?"));
 
@@ -2654,11 +2700,27 @@ void df_database_perform_writes_batch(const df_database* self, df_array* writes)
 			stmt_reset(self->db, update_media_position);
 		}
 
-		if (df_encoded_image_is_valid(write->thumb))
+		if (df_encoded_image_is_valid(write->thumb) || df_encoded_image_is_valid(write->cover_art))
 		{
+			/* Cleanup removes orphan thumbnails. A first decode can succeed without any readable properties. */
+			if (!write->has_md && !write->clear_md)
+			{
+				stmt_bind_str(self->db, ensure_thumbnail_owner, 1, folder);
+				stmt_bind_str(self->db, ensure_thumbnail_owner, 2, name);
+				stmt_bind_u32(self->db, ensure_thumbnail_owner, 3, today);
+				stmt_exec(self->db, ensure_thumbnail_owner);
+				stmt_reset(self->db, ensure_thumbnail_owner);
+			}
 			stmt_bind_str(self->db, insert_thumbnails, 1, folder);
 			stmt_bind_str(self->db, insert_thumbnails, 2, name);
-			stmt_bind_blob(self->db, insert_thumbnails, 3, df_encoded_image_data(write->thumb));
+			if (df_encoded_image_is_valid(write->thumb))
+			{
+				stmt_bind_blob(self->db, insert_thumbnails, 3, df_encoded_image_data(write->thumb));
+			}
+			else
+			{
+				stmt_bind_null(self->db, insert_thumbnails, 3);
+			}
 			if (df_encoded_image_is_valid(write->cover_art))
 			{
 				stmt_bind_blob(self->db, insert_thumbnails, 4, df_encoded_image_data(write->cover_art));
@@ -2684,6 +2746,7 @@ void df_database_perform_writes_batch(const df_database* self, df_array* writes)
 	stmt_finalize(self->db, &update_phash);
 	stmt_finalize(self->db, &clear_hashes);
 	stmt_finalize(self->db, &update_media_position);
+	stmt_finalize(self->db, &ensure_thumbnail_owner);
 	stmt_finalize(self->db, &insert_thumbnails);
 	stmt_finalize(self->db, &update_properties);
 

@@ -2208,6 +2208,113 @@ static void should_run_without_a_database(dd_test* t)
 	dd_free(t->alloc, storage, sizeof *storage);
 }
 
+// A failed read used to advance last_scanned on disk, making old metadata look current after a restart.
+static void should_retry_a_changed_photo_after_a_failed_scan(dd_test* t)
+{
+	df_index_state* index = dd_alloc(t->alloc, sizeof *index);
+	if (!DD_EXPECT(t, index != NULL))
+	{
+		return;
+	}
+	df_index_items_init(&index->items);
+	df_index_folder* folder = df_index_folder_make(1, 0);
+	if (DD_EXPECT(t, folder != NULL))
+	{
+		const dd_string path = df_cs("photos/changed.jpg");
+		df_index_file* file = df_index_folder_files_to_fill(folder);
+		file->name = df_intern(sys_path_file_name(path));
+		file->ft = df_files_file_type_from_name(file->name);
+		file->has_metadata = true;
+		file->metadata_scanned = 100;
+		file->file_modified = 200;
+		df_index_items_replace(&index->items, sys_path_folder(path), folder);
+
+		df_db_write_batch batch;
+		df_db_write_batch_init(&batch, index);
+		df_file_scan_result failed;
+		df_file_scan_result_init(&failed);
+		df_index_state_apply_scan_result(index, folder, path, &failed, 300, 200, false, false, false, 0, false, false,
+		                                 false, &batch, false, 0, DF_SURFACE_HANDOFF_NONE);
+		DD_EXPECT_EQ_U64(t, 0, batch.writes.count);
+		DD_EXPECT(t, df_needs_scan_impl(folder, file, false, false));
+		failed.thumbnail_surface = df_image_create(DD_PIXEL_BGRX8, 2, 2);
+		df_index_state_apply_scan_result(index, folder, path, &failed, 300, 199, true, true, false, 0, false, false,
+		                                 false, &batch, false, 0, DF_SURFACE_HANDOFF_NONE);
+		DD_EXPECT_EQ_U64(t, 0, batch.writes.count);
+		df_index_state_apply_scan_result(index, folder, path, &failed, 300, 200, true, true, false, 0, false, false,
+		                                 false, &batch, true, 0, DF_SURFACE_HANDOFF_NONE);
+		if (DD_EXPECT_EQ_U64(t, 1, batch.writes.count))
+		{
+			const df_item_db_write* write = df_array_at(&batch.writes, 0);
+			DD_EXPECT(t, write->thumb != NULL && write->has_thumb_scanned && write->thumb_scanned == 200);
+			DD_EXPECT(t, !write->has_md && !write->has_metadata_scanned && !write->clear_hashes);
+		}
+		const df_index_folder* current = df_index_items_find(&index->items, sys_path_folder(path));
+		if (DD_EXPECT(t, current != NULL))
+		{
+			DD_EXPECT_EQ_I64(t, 100, current->files[0].metadata_scanned);
+			DD_EXPECT(t, df_needs_scan_impl(current, &current->files[0], false, false));
+			df_index_folder_release(current);
+		}
+		df_file_scan_result_free(&failed);
+		for (size_t i = 0; i < batch.writes.count; ++i)
+		{
+			df_item_db_write_free(df_array_at(&batch.writes, i));
+		}
+		df_array_free(&batch.writes);
+		df_index_folder_release(folder);
+	}
+	df_index_items_free(&index->items);
+	dd_free(t->alloc, index, sizeof *index);
+}
+
+// Cleanup must not discard the first thumbnail just because the file has no readable properties.
+static void should_keep_artwork_without_properties_after_cleanup(dd_test* t)
+{
+	struct
+	{
+		df_location_cache locations;
+		df_index_state index;
+	}* storage = dd_alloc(t->alloc, sizeof *storage);
+	if (!DD_EXPECT(t, storage != NULL))
+	{
+		return;
+	}
+	const df_async_mode previous = df_async_mode_now();
+	df_async_set_mode(DF_ASYNC_INLINE);
+	df_location_cache_init(&storage->locations);
+	df_index_state_init(&storage->index, &storage->locations);
+	uint8_t buf[DF_PATH_CAP];
+	const dd_string path = df_test_temps_next_path(df_cs(".jpg"), dd_slice_of(buf, sizeof buf));
+	df_database db;
+	df_database_init(&db, &storage->index);
+	DD_EXPECT_OK(t, df_database_open(&db, sys_path_folder(path), df_index_path_stem(sys_path_file_name(path)), NULL));
+	df_files ff;
+	DD_EXPECT_OK(t, df_files_init(&ff));
+	df_image* image = df_image_create(DD_PIXEL_BGRX8, 2, 2);
+	if (DD_EXPECT(t, image != NULL))
+	{
+		const df_encoded_image* thumb = df_files_surface_to_thumbnail(&ff, image);
+		df_index_state_save_thumbnail(&storage->index, path, thumb, NULL, 200);
+		df_database_perform_writes(&db);
+		df_database_clean(&db, (dd_view_string){&path, 1});
+		df_database_close(&db);
+		DD_EXPECT_OK(t, df_database_reopen(&db, NULL));
+		df_db_thumbnail loaded = df_database_load_thumbnail(&db, path);
+		DD_EXPECT(t, df_encoded_image_is_valid(loaded.thumb));
+		df_db_thumbnail_free(&loaded);
+		df_encoded_image_release(thumb);
+		df_image_release(image);
+	}
+	df_files_free(&ff);
+	df_database_close(&db);
+	df_database_destroy(&db);
+	df_index_state_free(&storage->index);
+	df_location_cache_free(&storage->locations);
+	df_async_set_mode(previous);
+	dd_free(t->alloc, storage, sizeof *storage);
+}
+
 // The scan loops hand their rows to the database in groups. One row at a time found the write queue
 // empty every time, so it woke the database thread - and opened a transaction - once per file.
 static void should_hand_scan_results_to_the_database_in_groups(dd_test* t)
@@ -6920,6 +7027,8 @@ static const dd_test_case cases[] = {
 	{"Should replace an unreadable database", should_replace_an_unreadable_database},
 	{"Should run without a database", should_run_without_a_database},
 	{"Should hand scan results to the database in groups", should_hand_scan_results_to_the_database_in_groups},
+	{"Should retry a changed photo after a failed scan", should_retry_a_changed_photo_after_a_failed_scan},
+	{"Should keep artwork without properties after cleanup", should_keep_artwork_without_properties_after_cleanup},
 	// SRC-038/MOD-013/SRC-054 - cache serialization keeps channels, high rates, and bounded ratings.
 	{"Should store pack properties", should_pack_item_properties},
 	// MOD-013 - rollback builds must still read fields around widened sample-rate records.

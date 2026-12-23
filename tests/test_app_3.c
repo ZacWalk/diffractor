@@ -710,6 +710,37 @@ static void should_move_through_items_by_the_common_keys(dd_test* t)
 	df_expect_bool_eq(t, true, strcmp(sel, "123") == 0 && fx->state.focus_key == keys[0],
 	                  "Ctrl+Home moves the focus alone", __FILE__, __LINE__);
 
+	// Reversing a range must step back onto a selected neighbour, not skip the whole selection.
+	df_view_state_select_item(&fx->state, keys[1], false, false, false);
+	df_view_state_select_next(&fx->state, true, false, true);
+	df_view_state_select_next(&fx->state, false, false, true);
+	collect_selected_digits(&fx->state, sel, sizeof sel);
+	DD_EXPECT_STR(t, "1", df_cs(sel));
+
+	// A second Enter can open the selection even before the next invalidation drain.
+	df_view_state_select_nothing(&fx->state);
+	(void)df_view_state_update_selection(&fx->state);
+	const uint32_t toggles = df_frame_full_screen_toggles();
+	DD_EXPECT(t, df_view_state_enter(&fx->state));
+	DD_EXPECT_EQ_U64(t, 1, fx->state.selected.items.count);
+	DD_EXPECT_EQ_U64(t, toggles, df_frame_full_screen_toggles());
+	const uint64_t picked = fx->state.focus_key;
+	DD_EXPECT(t, df_view_state_enter(&fx->state));
+	DD_EXPECT_EQ_U64(t, picked, fx->state.focus_key);
+	DD_EXPECT_EQ_U64(t, toggles + 1u, df_frame_full_screen_toggles());
+	df_view_state_open_item(&fx->state, keys[2]);
+	DD_EXPECT_EQ_U64(t, toggles + 2u, df_frame_full_screen_toggles());
+	DD_EXPECT_EQ_U64(t, keys[2], fx->state.focus_key);
+
+	// A task strip adds the range, including the already selected anchor.
+	df_view_state_set_view_mode(&fx->state, DF_VIEW_TYPE_TAGS);
+	df_view_selector_activate((ld_size){800, 100});
+	df_frame_select_from_selector(keys[0], 0);
+	df_frame_select_from_selector(keys[2], UI_MOD_CTRL | UI_MOD_SHIFT);
+	collect_selected_digits(&fx->state, sel, sizeof sel);
+	DD_EXPECT_STR(t, "012", df_cs(sel));
+	df_view_selector_deactivate();
+
 	df_item_set_free(&items);
 	df_test_fixture_destroy(fx);
 }
@@ -1466,6 +1497,8 @@ static void should_unwind_one_layer_at_a_time_on_escape(dd_test* t)
 		DD_EXPECT(t, result.modal_cancelled);
 		DD_EXPECT(t, result.bar_yielded_focus);
 		DD_EXPECT(t, result.task_closed);
+		DD_EXPECT(t, result.other_tasks_closed);
+		DD_EXPECT(t, result.rename_field_closed);
 		DD_EXPECT(t, result.strip_yielded_focus);
 		DD_EXPECT(t, result.items_left_alone);
 		DD_EXPECT(t, result.zoom_ended_first);
@@ -4239,6 +4272,95 @@ static void should_count_sidebar_rows_from_the_search_index(dd_test* t)
 	dd_free(t->alloc, storage, sizeof *storage);
 }
 
+// Sidebar navigation can replace the search while the address editor still has focus.
+static void should_follow_sidebar_search_in_the_address_bar(dd_test* t)
+{
+	df_test_fixture* fx = df_test_fixture_create(t, DF_ASYNC_DEFERRED);
+	if (!DD_EXPECT(t, fx != NULL)) return;
+	ui_view* title = df_toolbar_title_view();
+	DD_EXPECT_OK(t, df_search_add_selector_text(&fx->state.search, df_cs("C:\\Photos")));
+	df_toolbar_sync(&fx->state);
+	ui_event e = {.type = UI_EV_FOCUS, .id = DF_TITLE_ADDRESS, .in.value = 1};
+	(void)df_toolbar_title_fn(NULL, title, &e, NULL);
+	df_toolbar_set_address_text(df_cs("draft"));
+	df_toolbar_sync(&fx->state);
+	DD_EXPECT(t, dd_string_eq(df_toolbar_address_text(), df_cs("draft")));
+
+	const df_settings_sidebar saved = df_setting()->sidebar;
+	df_setting()->sidebar = (df_settings_sidebar){.show_ratings = true};
+	df_sidebar_populate(&fx->state);
+	(void)df_async_drain(64);
+	const df_search* five = NULL;
+	for (size_t i = 0; i < df_sidebar_row_count_for_test(); ++i)
+	{
+		if (dd_string_eq(df_sidebar_row_key_for_test(i), df_cs("rating:5")))
+		{
+			five = df_sidebar_row_search_for_test(i);
+			break;
+		}
+	}
+	if (DD_EXPECT(t, five != NULL)) fx->state.search = *five;
+	df_toolbar_sync(&fx->state);
+	df_expect_text_eq(t, df_cs("rating:5"), df_toolbar_address_text(), "sidebar navigation", __FILE__, __LINE__);
+	df_toolbar_set_address_text(df_cs("another draft"));
+	e.type = UI_EV_CANCEL;
+	(void)df_toolbar_title_fn(NULL, title, &e, NULL);
+	df_expect_text_eq(t, df_cs("rating:5"), df_toolbar_address_text(), "Escape after navigation", __FILE__, __LINE__);
+	df_sidebar_reset();
+	df_setting()->sidebar = saved;
+	df_test_fixture_destroy(fx);
+}
+
+// A rating's bubble must show an item of that rating, even when the previous row's read finishes late.
+static void should_preview_only_the_current_sidebar_rating(dd_test* t)
+{
+	df_test_fixture* fx = df_test_fixture_create(t, DF_ASYNC_DEFERRED);
+	if (!DD_EXPECT(t, fx != NULL))
+	{
+		return;
+	}
+	df_index_folder* folder = df_index_folder_make(2, 0);
+	if (!DD_EXPECT(t, folder != NULL))
+	{
+		df_test_fixture_destroy(fx);
+		return;
+	}
+	uint8_t buf[DF_PATH_CAP];
+	folder->path = df_intern(df_test_files_folder(dd_slice_of(buf, sizeof buf)));
+	folder->name = df_intern(sys_path_file_name(folder->path));
+	folder->is_in_collection = true;
+	df_index_file* files = df_index_folder_files_to_fill(folder);
+	for (size_t i = 0; i < 2; ++i)
+	{
+		files[i].name = df_intern(df_cs(i == 0 ? "Small.jpg" : "Test.jpg"));
+		files[i].ft = df_files_file_type_from_name(files[i].name);
+		files[i].has_metadata = true;
+		files[i].metadata = df_item_metadata_empty();
+		files[i].metadata.rating = i == 0 ? 5 : 2;
+		df_index_file_calc_search_presence(&files[i]);
+	}
+	df_index_folder_reset_search_presence(folder);
+	df_index_items_replace(&fx->index.items, folder->path, folder);
+	df_index_folder_release(folder);
+	df_index_state_update_summary(&fx->index, 0);
+	const dd_string five = df_index_state_rating_summary(&fx->index, 5).representative_path;
+	const dd_string two = df_index_state_rating_summary(&fx->index, 2).representative_path;
+	df_expect_text_eq(t, df_cs("Small.jpg"), sys_path_file_name(five), "five stars", __FILE__, __LINE__);
+	df_expect_text_eq(t, df_cs("Test.jpg"), sys_path_file_name(two), "two stars", __FILE__, __LINE__);
+
+	df_sidebar_init(&fx->state);
+	(void)df_sidebar_preview_for_test(five);
+	(void)df_sidebar_preview_for_test(two);
+	(void)df_async_drain(64);
+	DD_EXPECT(t, df_sidebar_preview_for_test(two).len == 0);
+	(void)df_async_drain(64);
+	df_expect_text_eq(t, two, df_sidebar_preview_for_test(two), "the matching JPEG loads", __FILE__, __LINE__);
+	df_expect_size_eq(t, 0, df_async_waiting(DF_QUEUE_SCAN_DISPLAYED_ITEMS), "reuse the loaded picture", __FILE__,
+	                  __LINE__);
+	df_sidebar_reset();
+	df_test_fixture_destroy(fx);
+}
+
 static void collect_found_keys(void* ctx, df_array* items, bool complete)
 {
 	(void)complete;
@@ -4853,6 +4975,77 @@ static void should_write_the_moments_a_script_names_beside_its_movie(dd_test* t)
 	df_recording_script_free(&script);
 }
 
+// Transparent red used to turn solid red in the MP4, including in a Short's blurred backdrop.
+static void should_render_movie_transparency(dd_test* t)
+{
+	char path_buf[DF_PATH_CAP];
+	const dd_string path = df_intern(df_test_temps_next_path(df_cs(".png"), dd_slice_of(path_buf, sizeof path_buf)));
+	df_image* photo = df_image_create(DD_PIXEL_BGRA8, 160, 120);
+	if (!DD_EXPECT(t, photo != NULL))
+	{
+		return;
+	}
+	for (int32_t y = 0; y < photo->pixels.height; ++y)
+	{
+		uint32_t* row = (uint32_t*)(photo->pixels.pixels + (ptrdiff_t)y * photo->pixels.stride);
+		for (int32_t x = 0; x < photo->pixels.width; ++x)
+		{
+			row[x] = x < 80 ? UINT32_C(0x00ff0000) : UINT32_C(0x8000ff00);
+		}
+	}
+	df_encoded_image* png = df_save_png(photo, NULL, NULL, NULL);
+	df_image_release(photo);
+	const bool written = png && df_test_write_file(path, df_encoded_image_data(png));
+	df_encoded_image_release(png);
+	if (!DD_EXPECT(t, written))
+	{
+		return;
+	}
+	df_movie_clip clip = df_make_movie_clip(path);
+	clip.is_missing = false;
+	clip.is_probed = true;
+	clip.end = 3.0;
+	clip.extent = (ld_size){160, 120};
+	for (int i = 0; i < 2; ++i)
+	{
+		df_movie_render_request req = {0};
+		req.kind = i == 0 ? DF_MOVIE_KIND_MOVIE : DF_MOVIE_KIND_YOUTUBE_SHORT;
+		req.clips = (df_movie_clip_view){&clip, 1};
+		req.output = df_derive_movie_output(req.clips, req.kind);
+		req.output.extent = i == 0 ? (ld_size){320, 240} : (ld_size){180, 320};
+		req.path = df_intern(df_test_temps_next_path(df_cs(".mp4"), dd_slice_of(path_buf, sizeof path_buf)));
+		df_movie_render_control control;
+		df_movie_render_control_init(&control);
+		const df_movie_render_result result = df_render_movie_to_file(&req, NULL, NULL, &df_test_cancel,
+		                                                              df_test_cancel_gen, &control);
+		if (result.reason == DF_MOVIE_RENDER_ERR_NO_ENCODER || !DD_EXPECT(t, result.ok))
+		{
+			return;
+		}
+		df_av_format_decoder* dec = df_av_format_decoder_create();
+		df_image* frame = NULL;
+		if (dec && df_av_format_decoder_open_path(dec, req.path, DF_MEDIA_INTENT_THUMBNAIL))
+		{
+			df_av_format_decoder_init_streams(dec, -1, -1, false, true, true);
+			df_av_format_decoder_extract_frame_at(dec, &frame, req.output.extent, 1.5, 0.02, NULL, 0);
+		}
+		if (dec)
+		{
+			df_av_format_decoder_destroy(dec);
+		}
+		if (DD_EXPECT(t, frame != NULL))
+		{
+			const uint8_t* row = frame->pixels.pixels + (ptrdiff_t)(frame->pixels.height / 2) * frame->pixels.stride;
+			const uint8_t* left = row + (frame->pixels.width * 9 / 20) * 4;
+			const uint8_t* right = row + (frame->pixels.width * 3 / 4) * 4;
+			DD_EXPECT(t, left[2] < 12);
+			DD_EXPECT(t, right[1] > 110 && right[1] < 175);
+			DD_EXPECT(t, i == 0 ? left[1] < 12 : left[1] > 0);
+			df_image_release(frame);
+		}
+	}
+}
+
 // A photo has no sound of its own; given a sound file, the movie carries that sound while the photo shows. The
 // render opens the sound apart from the picture, so asking for the sound first still leaves the photo to draw.
 static void should_render_a_clips_sound_file(dd_test* t)
@@ -5047,6 +5240,47 @@ static void claim_during_render_progress(void* raw_ctx, double fraction)
 	}
 }
 
+static void cancel_on_last_movie_frame(void* ctx, double fraction)
+{
+	if (fraction >= 1.0)
+	{
+		(void)df_cancel_begin((df_cancel*)ctx);
+	}
+}
+
+// A Short uses the batch cancel token, not the individual writer's publication control.
+static void should_cancel_a_movie_after_its_last_frame(dd_test* t)
+{
+	char out_buf[DF_PATH_CAP];
+	const dd_string path = df_test_temps_next_path(df_cs(".mp4"), dd_slice_of(out_buf, sizeof out_buf));
+	const dd_string original = df_cs("previous movie");
+	if (!DD_EXPECT(t, df_test_write_file(path, dd_view_u8_make(original.p, original.len))))
+	{
+		return;
+	}
+	const df_movie_clip screen = df_make_movie_text(df_cs("End"), 0.2);
+	df_movie_render_request req = {.clips = {&screen, 1}, .path = path, .kind = DF_MOVIE_KIND_MOVIE};
+	req.output = df_derive_movie_output(req.clips, req.kind);
+	df_cancel token = {0};
+	const uint32_t gen = df_cancel_begin(&token);
+	df_movie_render_control control;
+	df_movie_render_control_init(&control);
+	const df_movie_render_result result = df_render_movie_to_file(&req, cancel_on_last_movie_frame, &token, &token,
+	                                                              gen, &control);
+	if (result.reason == DF_MOVIE_RENDER_ERR_NO_ENCODER)
+	{
+		dd_test_skip(t, "No movie encoder");
+		return;
+	}
+	df_expect_bool_eq(t, true, result.cancelled && !result.ok, "the last frame is not publication", __FILE__, __LINE__);
+	df_array bytes;
+	df_array_init(&bytes, 1);
+	(void)df_test_read_file(path, &bytes);
+	df_expect_text_eq(t, original, dd_string_make(bytes.p, bytes.count), "cancel kept the previous movie", __FILE__,
+	                  __LINE__);
+	df_array_free(&bytes);
+}
+
 static void should_refuse_a_movie_output_claimed_during_render(dd_test* t)
 {
 	char files_buf[DF_PATH_CAP];
@@ -5168,6 +5402,28 @@ static void should_cancel_a_movie_render_whose_result_never_came_back(dd_test* t
 		df_test_temps_next_path(df_cs(".mp4"), dd_slice_of(dropped_buf, sizeof dropped_buf)));
 	df_expect_bool_eq(t, true, df_view_movie_ops.progress(&fx->state).shown && !df_movie_view_can_render(),
 	                  "the render shows its progress, and another waits for it", __FILE__, __LINE__);
+	// Panel edits and drops must obey the same render lock as the toolbar.
+	ui_view* view = df_view_movie_ops.view();
+	for (size_t i = 0; i < view->count; ++i)
+	{
+		if (view->def[i].kind == UI_NUMBER)
+		{
+			ui_event change = {.type = UI_EV_CHANGE, .id = view->def[i].id};
+			change.in.number = 12.0;
+			(void)df_view_movie_ops.fn(&fx->state, view, &change, NULL);
+		}
+	}
+	df_expect_f64_eq(t, 0.2, df_movie_project_current_clip(mvs->project)->end, "render locks the duration", __FILE__,
+	                 __LINE__);
+	const dd_string drop = df_cs("extra.jpg");
+	df_expect_bool_eq(t, false, df_view_movie_ops.drop_paths(&fx->state, (dd_view_string){&drop, 1}, (ld_pointf){0}),
+	                  "a blocked drop is not reported as a copy", __FILE__, __LINE__);
+	const uint64_t revision = df_movie_project_edit_revision(mvs->project);
+	df_movie_view_add_text_screen();
+	df_movie_view_remove_current();
+	df_movie_view_undo();
+	DD_EXPECT(t, df_movie_project_edit_revision(mvs->project) == revision);
+	DD_EXPECT(t, df_movie_project_size(mvs->project) == 1);
 
 	df_async_set_mode(DF_ASYNC_INLINE);
 	df_async_set_mode(DF_ASYNC_DEFERRED);
@@ -5868,12 +6124,14 @@ static const dd_test_case cases[] = {
 	{"Should report Movie projects as JSON", should_report_movie_projects_as_json},
 	{"Should wait out a dialog that shows work under way", should_wait_out_a_dialog_that_shows_work_under_way},
 	{"Should name every command", should_name_every_command},
+	{"Should cancel a Movie after its last frame", should_cancel_a_movie_after_its_last_frame},
 	{"Should refuse a Movie output claimed during render", should_refuse_a_movie_output_claimed_during_render},
 	{"Should cancel a Movie render whose result never came back",
      should_cancel_a_movie_render_whose_result_never_came_back},
 	{"Should say a Movie render that never started", should_say_a_movie_render_that_never_started},
 	{"Should drop a frame asked for by a destroyed window recording",
      should_drop_a_frame_asked_for_by_a_destroyed_window_recording},
+	{"Should render Movie transparency", should_render_movie_transparency},
 	{"Should render a Movie clip's sound file", should_render_a_clips_sound_file},
 	{"Should render each Movie item as a Short", should_render_each_movie_item_as_a_short},
 	{"Should glide a recording's scripted pointer and spread a ring for a click",
@@ -5948,6 +6206,8 @@ static const dd_test_case cases[] = {
      should_hand_the_last_ui_owned_reference_back_to_the_ui_thread},
 	{"Should keep sidebar rebuild packets current", should_keep_sidebar_rebuild_packets_current},
 	{"Should count sidebar rows from the search index", should_count_sidebar_rows_from_the_search_index},
+	{"Should follow sidebar search in the address bar", should_follow_sidebar_search_in_the_address_bar},
+	{"Should preview only the current sidebar rating", should_preview_only_the_current_sidebar_rating},
 	{"Should count the sidebar once for a run of changes", should_count_the_sidebar_once_for_a_run_of_changes},
 	{"Should consume cancelled globe release", should_consume_cancelled_globe_release},
 	{"Should migrate the ten favourite slots in order", should_migrate_the_ten_favourite_slots_in_order},

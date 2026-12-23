@@ -3739,8 +3739,8 @@ msgstr "{}을(를) 렌더링했습니다."
 msgid "Rendering was canceled. Nothing was written."
 msgstr "렌더링이 취소되었습니다. 아무것도 기록되지 않았습니다."
 
-msgid "YouTube Short: upright, three minutes at most"
-msgstr "YouTube Shorts: 세로, 최대 3분"
+msgid "YouTube Short (9:16, max 3 min)"
+msgstr "YouTube Shorts (9:16, 최대 3분)"
 
 msgid "Its items run {}, so it fades out at three minutes."
 msgstr "항목 길이가 {}이므로 3분에서 페이드 아웃됩니다."
@@ -4347,11 +4347,11 @@ msgstr "이 사진에서 얼굴을 찾지 못했습니다."
 msgid "This picture has more than one face. Point at the one to name."
 msgstr "이 사진에는 얼굴이 여러 개 있습니다. 이름을 지정할 얼굴을 가리키세요."
 
-msgid "The faces found in {} will be removed and face search turned off. Names in your files are kept."
-msgstr "{}에서 찾은 얼굴이 제거되고 얼굴 검색이 꺼집니다. 파일에 있는 이름은 유지됩니다."
+msgid "Face search could not start and is now off."
+msgstr "얼굴 검색을 시작할 수 없어 현재 꺼져 있습니다."
 
-msgid "The faces found in your pictures will be removed and face search turned off. Names in your files are kept."
-msgstr "사진에서 찾은 얼굴이 제거되고 얼굴 검색이 꺼집니다. 파일에 있는 이름은 유지됩니다."
+msgid "Face search will turn off and its results for all photos and videos will be deleted. Names in your files are kept."
+msgstr "얼굴 검색이 꺼지고 모든 사진과 동영상의 얼굴 검색 결과가 삭제됩니다. 파일에 있는 이름은 유지됩니다."
 
 msgid "1 face"
 msgid_plural "{count} faces"
@@ -4603,6 +4603,11 @@ msgid_plural "{count} hours"
 msgstr[0] "1시간"
 msgstr[1] "{count}시간"
 
+msgid "{count} item selected"
+msgid_plural "{count} items selected"
+msgstr[0] "항목 {count}개 선택됨"
+msgstr[1] "항목 {count}개 선택됨"
+
 msgid "1 face selected"
 msgid_plural "{count} faces selected"
 msgstr[0] "얼굴 1개 선택됨"
@@ -4804,3 +4809,42 @@ msgstr "일치하는 앱이나 도구가 없습니다."
 
 msgid "The copy or move was canceled."
 msgstr "복사 또는 이동 작업이 취소되었습니다."
+
+msgid "Drives"
+msgstr "드라이브"
+
+msgid "Ratings"
+msgstr "평점"
+
+msgid "Labels"
+msgstr "라벨"
+
+msgid "Search folders or enter a path"
+msgstr "폴더 검색 또는 경로 입력"
+
+msgid "Search apps and tools"
+msgstr "앱 및 도구 검색"
+
+msgid "Copy to"
+msgstr "복사 대상"
+
+msgid "Move to"
+msgstr "이동 대상"
+
+msgid "Conflict - skipped"
+msgstr "충돌 - 건너뜀"
+
+msgid "Run applies all planned actions, not just selected rows."
+msgstr "실행하면 선택한 행뿐만 아니라 계획된 모든 작업이 적용됩니다."
+
+msgid "Import history does not check that the destination still exists."
+msgstr "가져오기 기록은 대상이 아직 존재하는지 확인하지 않습니다."
+
+msgid "Scan incomplete. Could not list '{}'. Check the folder and analyze again."
+msgstr "검색이 완료되지 않았습니다. '{}' 목록을 불러올 수 없습니다. 폴더를 확인하고 다시 분석하세요."
+
+msgid "Could not safely undo the sidecar copy. Check '{}'."
+msgstr "사이드카 복사를 안전하게 실행 취소할 수 없습니다. '{}'을(를) 확인하세요."
+
+msgid "File moved. Could not remove the original sidecar '{}'."
+msgstr "파일이 이동되었습니다. 원본 사이드카 '{}'을(를) 제거할 수 없습니다."

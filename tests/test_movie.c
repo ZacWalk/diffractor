@@ -1682,10 +1682,56 @@ static dd_status read_movie_project_with_allocation_refusal(dd_test* t, const dd
 	return st;
 }
 
+// Open must not lose the existing timeline if copying the new project's captions fails.
+static dd_status replace_movie_with_allocation_refusal(dd_test* t, const dd_allocator* alloc, void* ctx)
+{
+	(void)alloc;
+	(void)ctx;
+	df_movie_project* project = NULL;
+	dd_status st = df_movie_project_create(&project);
+	if (st != DD_OK)
+	{
+		return st;
+	}
+	const df_movie_clip old = df_make_movie_text(df_cs("Original"), 2.0);
+	const df_movie_clip next = df_make_movie_text(df_cs("Replacement"), 3.0);
+	st = df_movie_project_reset(project, clips_view(&old, 1), df_string_empty(), DF_MOVIE_KIND_MOVIE);
+	if (st == DD_OK)
+	{
+		st = df_movie_project_reset(project, clips_view(&next, 1), df_string_empty(), DF_MOVIE_KIND_YOUTUBE_SHORT);
+		const df_movie_clip* current = df_movie_project_current_clip(project);
+		df_expect_text_eq(t, st == DD_OK ? next.text : old.text, current ? current->text : df_string_empty(),
+		                  "only a complete replacement takes the place of the original", __FILE__, __LINE__);
+	}
+	df_movie_project_destroy(project);
+	return st;
+}
+
+// Dropping several items must not leave a partial insert or a phantom undo step.
+static dd_status insert_movie_with_allocation_refusal(dd_test* t, const dd_allocator* alloc, void* ctx)
+{
+	(void)alloc;
+	(void)ctx;
+	df_movie_project* project = NULL;
+	dd_status st = df_movie_project_create(&project);
+	if (st == DD_OK)
+	{
+		const df_movie_clip batch[] = {df_make_movie_text(df_cs("First"), 2.0), df_make_movie_text(df_cs("Last"), 3.0)};
+		st = df_movie_project_insert_many(project, 0, clips_view(batch, 2));
+		DD_EXPECT(t, df_movie_project_size(project) == (st == DD_OK ? 2u : 0u));
+		DD_EXPECT(t, df_movie_project_can_undo(project) == (st == DD_OK));
+		DD_EXPECT(t, df_movie_project_selected(project).len == (st == DD_OK ? 1u : 0u));
+		df_movie_project_destroy(project);
+	}
+	return st;
+}
+
 // Issue #71 - a refused copy of quoted Movie text must not turn it into empty text.
 static void should_not_load_a_movie_project_when_an_allocation_is_refused(dd_test* t)
 {
 	dd_test_refuse_each(t, read_movie_project_with_allocation_refusal, NULL);
+	dd_test_refuse_each(t, replace_movie_with_allocation_refusal, NULL);
+	dd_test_refuse_each(t, insert_movie_with_allocation_refusal, NULL);
 }
 
 // The point of the format is that a person or an agent writes it. Everything the grammar allows reads,

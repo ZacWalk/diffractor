@@ -1716,8 +1716,24 @@ static dd_string node_scope(const ui_snapshot* snap, const ui_snapshot_node_list
 	return df_cs("view");
 }
 
-static dd_string build_control_id(const ui_snapshot* snap, const ui_snapshot_node_list* nodes, size_t idx,
-                                  dd_slice_u8 buf)
+static bool control_is_emitted(const ui_snapshot* snap, const ui_snapshot_node_list* nodes, size_t idx)
+{
+	const ui_snapshot_node* n = &nodes->p[idx];
+	const dd_string scope = node_scope(snap, nodes, idx);
+	const dd_string name = ui_snapshot_string(snap, n->name);
+	const bool sidebar_part = dd_string_eq(scope, df_cs("sidebar")) && name.len > 0 &&
+	                          (n->role == UI_ROLE_LIST_ITEM ||
+	                           (n->role == UI_ROLE_CANVAS && (n->actions & UI_CAN_PRESS) != 0));
+	if (!is_interactive_role(n->role) && !sidebar_part)
+	{
+		return false;
+	}
+	const bool scrolled_away = (n->state & UI_STATE_OFFSCREEN) != 0;
+	return scrolled_away || (n->width > 0 && n->height > 0);
+}
+
+static dd_string build_control_id_with_key(const ui_snapshot* snap, const ui_snapshot_node_list* nodes, size_t idx,
+                                           bool disambiguate, dd_slice_u8 buf)
 {
 	const ui_snapshot_node* n = &nodes->p[idx];
 	const dd_string scope = node_scope(snap, nodes, idx);
@@ -1742,11 +1758,28 @@ static dd_string build_control_id(const ui_snapshot* snap, const ui_snapshot_nod
 	{
 		ld_string_buf_add(&sb, kind);
 	}
-	if ((n->role == UI_ROLE_BUTTON || n->role == UI_ROLE_LINK) && n->parent < nodes->len &&
-	    nodes->p[n->parent].role == UI_ROLE_SECTION && n->key != 0)
+	const bool section_key = (n->role == UI_ROLE_BUTTON || n->role == UI_ROLE_LINK) && n->parent < nodes->len &&
+	                         nodes->p[n->parent].role == UI_ROLE_SECTION && n->key != 0;
+	if (section_key)
 	{
 		ld_string_buf_add(&sb, df_cs("/"));
 		ld_string_buf_add_u64(&sb, n->key);
+	}
+	else if (disambiguate)
+	{
+		ld_string_buf_add(&sb, df_cs("/"));
+		if (n->key != 0)
+		{
+			ld_string_buf_add_u64(&sb, n->key);
+		}
+		else if (n->id != 0)
+		{
+			ld_string_buf_add_u64(&sb, n->id);
+		}
+		else
+		{
+			ld_string_buf_add_u64(&sb, (uint64_t)idx);
+		}
 	}
 	if (name.len > 0)
 	{
@@ -1754,6 +1787,36 @@ static dd_string build_control_id(const ui_snapshot* snap, const ui_snapshot_nod
 		ld_string_buf_add(&sb, name);
 	}
 	return ld_string_buf_text(&sb);
+}
+
+static dd_string build_control_id(const ui_snapshot* snap, const ui_snapshot_node_list* nodes, size_t idx,
+                                  dd_slice_u8 buf)
+{
+	uint8_t base_buf[256];
+	const dd_string base = build_control_id_with_key(snap, nodes, idx, false, dd_slice_of(base_buf, sizeof base_buf));
+	bool duplicate = false;
+	for (size_t j = 0; j < nodes->len; ++j)
+	{
+		if (j == idx || !control_is_emitted(snap, nodes, j))
+		{
+			continue;
+		}
+		uint8_t other_buf[256];
+		const dd_string other = build_control_id_with_key(snap, nodes, j, false,
+		                                                  dd_slice_of(other_buf, sizeof other_buf));
+		if (dd_string_eq(base, other))
+		{
+			duplicate = true;
+			break;
+		}
+	}
+	if (!duplicate)
+	{
+		ld_string_buf sb = ld_string_buf_make(buf);
+		ld_string_buf_add(&sb, base);
+		return ld_string_buf_text(&sb);
+	}
+	return build_control_id_with_key(snap, nodes, idx, true, buf);
 }
 
 static void write_snapshot_dialogs_and_menu(txt_json_writer* jw, const ui_snapshot* snap, bool* has_popup_out)
@@ -1827,27 +1890,28 @@ static void write_snapshot_dialogs_and_menu(txt_json_writer* jw, const ui_snapsh
 	const pf_system_prompts_block* sys_prompts = NULL;
 	if (pf_system_prompts(df_alloc(), &sys_prompts) == DD_OK && sys_prompts != NULL)
 	{
-		for (size_t i = 0; i < sys_prompts->count; ++i)
+		const size_t prompt_count = pf_system_prompts_count(sys_prompts);
+		for (size_t i = 0; i < prompt_count; ++i)
 		{
-			const pf_system_prompt* sp = &sys_prompts->prompts[i];
 			has_dialog = true;
 			txt_json_writer_object(jw);
 			txt_json_writer_member_boolean(jw, df_cs("system"), true);
-			txt_json_writer_member_text(jw, df_cs("title"), sp->title);
-			if (sp->texts.len > 0)
+			txt_json_writer_member_text(jw, df_cs("title"), pf_system_prompt_title(sys_prompts, i));
+			if (pf_system_prompt_text_count(sys_prompts, i) > 0)
 			{
-				txt_json_writer_member_text(jw, df_cs("text"), sp->texts.p[0]);
+				txt_json_writer_member_text(jw, df_cs("text"), pf_system_prompt_text(sys_prompts, i, 0));
 			}
 			txt_json_writer_key(jw, df_cs("buttons"));
 			txt_json_writer_array(jw);
-			for (size_t b = 0; b < sp->buttons.len; ++b)
+			const size_t button_count = pf_system_prompt_button_count(sys_prompts, i);
+			for (size_t b = 0; b < button_count; ++b)
 			{
-				txt_json_writer_text(jw, sp->buttons.p[b]);
+				txt_json_writer_text(jw, pf_system_prompt_button(sys_prompts, i, b));
 			}
 			txt_json_writer_end_array(jw);
 			txt_json_writer_end_object(jw);
 		}
-		dd_block_free(&sys_prompts->block, df_alloc());
+		dd_block_free(&sys_prompts->header, df_alloc());
 	}
 	txt_json_writer_end_array(jw);
 
@@ -2440,26 +2504,30 @@ static void tool_dialog_respond(void* ctx, ui_agent_call* call)
 	if (!df_dialog_is_open() && pf_system_prompt_shown(0))
 	{
 		const pf_system_prompts_block* sys_prompts = NULL;
-		if (pf_system_prompts(df_alloc(), &sys_prompts) != DD_OK || sys_prompts == NULL || sys_prompts->count == 0)
+		const size_t prompt_count = (pf_system_prompts(df_alloc(), &sys_prompts) == DD_OK && sys_prompts != NULL)
+		                                ? pf_system_prompts_count(sys_prompts)
+		                                : 0;
+		if (prompt_count == 0)
 		{
 			if (sys_prompts != NULL)
 			{
-				dd_block_free(&sys_prompts->block, df_alloc());
+				dd_block_free(&sys_prompts->header, df_alloc());
 			}
 			ui_agent_result_fail(result, df_cs("No system dialog open"));
 			return;
 		}
-		const pf_system_prompt* sp = &sys_prompts->prompts[sys_prompts->count - 1u];
-		const uint64_t prompt_id = sp->id;
+		const size_t last = prompt_count - 1u;
+		const uint64_t prompt_id = pf_system_prompt_id(sys_prompts, last);
 		bool btn_ok = cancel || btn_name.len == 0;
-		for (size_t bi = 0; bi < sp->buttons.len && !btn_ok; ++bi)
+		const size_t button_count = pf_system_prompt_button_count(sys_prompts, last);
+		for (size_t bi = 0; bi < button_count && !btn_ok; ++bi)
 		{
-			if (txt_icmp(sp->buttons.p[bi], btn_name) == 0)
+			if (txt_icmp(pf_system_prompt_button(sys_prompts, last, bi), btn_name) == 0)
 			{
 				btn_ok = true;
 			}
 		}
-		dd_block_free(&sys_prompts->block, df_alloc());
+		dd_block_free(&sys_prompts->header, df_alloc());
 		if (!btn_ok)
 		{
 			ui_agent_result_fail(result, df_cs("No matching dialog button"));
@@ -2781,98 +2849,125 @@ static void tool_ui_act(void* ctx, ui_agent_call* call)
 	if (w != NULL && snap != NULL)
 	{
 		const ui_snapshot_node_list nodes = ui_snapshot_nodes(snap);
+		size_t match_idx = nodes.len;
 		for (size_t i = 0; i < nodes.len; ++i)
 		{
-			const ui_snapshot_node* n = &nodes.p[i];
+			if (!control_is_emitted(snap, &nodes, i))
+			{
+				continue;
+			}
 			uint8_t id_buf[256];
 			const dd_string cid = build_control_id(snap, &nodes, i, dd_slice_of(id_buf, sizeof id_buf));
 			if (dd_string_eq(cid, target_id))
 			{
-				found = true;
-				ui_action act;
-				memset(&act, 0, sizeof act);
-				act.via = UI_VIA_AGENT;
-				act.view = n->view;
-				act.id = n->id;
-				act.key = n->key;
-				if ((n->state & UI_STATE_OFFSCREEN) != 0)
+				match_idx = i;
+				break;
+			}
+		}
+		if (match_idx == nodes.len)
+		{
+			for (size_t i = 0; i < nodes.len; ++i)
+			{
+				if (!control_is_emitted(snap, &nodes, i))
 				{
-					ui_action scroll_act = act;
-					scroll_act.kind = UI_DO_SCROLL;
-					(void)ui_window_act(w, &scroll_act);
+					continue;
 				}
-				if (dd_string_eq(action_str, df_cs("set")) || dd_string_eq(action_str, df_cs("set_text")))
+				uint8_t id_buf[256];
+				const dd_string base = build_control_id_with_key(snap, &nodes, i, false,
+				                                                 dd_slice_of(id_buf, sizeof id_buf));
+				if (dd_string_eq(base, target_id))
 				{
-					act.kind = UI_DO_SET_TEXT;
-					act.text = text;
-					st = ui_window_act(w, &act);
+					match_idx = i;
+					break;
 				}
-				else if (dd_string_eq(action_str, df_cs("set_value")) && has_number)
+			}
+		}
+		if (match_idx < nodes.len)
+		{
+			const ui_snapshot_node* n = &nodes.p[match_idx];
+			found = true;
+			ui_action act;
+			memset(&act, 0, sizeof act);
+			act.via = UI_VIA_AGENT;
+			act.view = n->view;
+			act.id = n->id;
+			act.key = n->key;
+			if ((n->state & UI_STATE_OFFSCREEN) != 0)
+			{
+				ui_action scroll_act = act;
+				scroll_act.kind = UI_DO_SCROLL;
+				(void)ui_window_act(w, &scroll_act);
+			}
+			if (dd_string_eq(action_str, df_cs("set")) || dd_string_eq(action_str, df_cs("set_text")))
+			{
+				act.kind = UI_DO_SET_TEXT;
+				act.text = text;
+				st = ui_window_act(w, &act);
+			}
+			else if (dd_string_eq(action_str, df_cs("set_value")) && has_number)
+			{
+				act.kind = UI_DO_SET_VALUE;
+				act.number = number;
+				st = ui_window_act(w, &act);
+			}
+			else if (dd_string_eq(action_str, df_cs("toggle")))
+			{
+				act.kind = UI_DO_TOGGLE;
+				st = ui_window_act(w, &act);
+			}
+			else if (dd_string_eq(action_str, df_cs("type")))
+			{
+				act.kind = UI_DO_FOCUS;
+				st = ui_window_act(w, &act);
+				if (st == DD_OK && text.len > 0)
 				{
-					act.kind = UI_DO_SET_VALUE;
-					act.number = number;
-					st = ui_window_act(w, &act);
+					pf_input sel;
+					memset(&sel, 0, sizeof sel);
+					sel.kind = PF_IN_KEY_DOWN;
+					sel.key = 'A';
+					sel.mods = PF_MOD_CTRL;
+					(void)pf_window_input(DF_WINDOW_MAIN, &sel, NULL);
+					sel.kind = PF_IN_KEY_UP;
+					(void)pf_window_input(DF_WINDOW_MAIN, &sel, NULL);
+					pf_input in;
+					memset(&in, 0, sizeof in);
+					in.kind = PF_IN_TEXT;
+					in.text = text;
+					st = pf_window_input(DF_WINDOW_MAIN, &in, NULL);
 				}
-				else if (dd_string_eq(action_str, df_cs("toggle")))
+			}
+			else if (dd_string_eq(action_str, df_cs("key")))
+			{
+				uint16_t k = 0;
+				uint16_t mods = 0;
+				if (!ui_agent_parse_key_chord(key_str, &k, &mods))
 				{
-					act.kind = UI_DO_TOGGLE;
-					st = ui_window_act(w, &act);
-				}
-				else if (dd_string_eq(action_str, df_cs("type")))
-				{
-					act.kind = UI_DO_FOCUS;
-					st = ui_window_act(w, &act);
-					if (st == DD_OK && text.len > 0)
-					{
-						pf_input sel;
-						memset(&sel, 0, sizeof sel);
-						sel.kind = PF_IN_KEY_DOWN;
-						sel.key = 'A';
-						sel.mods = PF_MOD_CTRL;
-						(void)pf_window_input(DF_WINDOW_MAIN, &sel, NULL);
-						sel.kind = PF_IN_KEY_UP;
-						(void)pf_window_input(DF_WINDOW_MAIN, &sel, NULL);
-						pf_input in;
-						memset(&in, 0, sizeof in);
-						in.kind = PF_IN_TEXT;
-						in.text = text;
-						st = pf_window_input(DF_WINDOW_MAIN, &in, NULL);
-					}
-				}
-				else if (dd_string_eq(action_str, df_cs("key")))
-				{
-					uint16_t k = 0;
-					uint16_t mods = 0;
-					if (!ui_agent_parse_key_chord(key_str, &k, &mods))
-					{
-						st = DD_INVALID_ARGUMENT;
-					}
-					else
-					{
-						act.kind = UI_DO_FOCUS;
-						st = ui_window_act(w, &act);
-						if (st == DD_OK)
-						{
-							pf_input in;
-							memset(&in, 0, sizeof in);
-							in.kind = PF_IN_KEY_DOWN;
-							in.key = k;
-							in.mods = mods;
-							st = pf_window_input(DF_WINDOW_MAIN, &in, NULL);
-							in.kind = PF_IN_KEY_UP;
-							(void)pf_window_input(DF_WINDOW_MAIN, &in, NULL);
-						}
-					}
+					st = DD_INVALID_ARGUMENT;
 				}
 				else
 				{
-					act.kind = n->role == UI_ROLE_LIST_ITEM && (n->actions & UI_CAN_SELECT) != 0 &&
-					                   dd_string_eq(node_scope(snap, &nodes, i), df_cs("sidebar"))
-					               ? UI_DO_SELECT
-					               : UI_DO_PRESS;
+					act.kind = UI_DO_FOCUS;
 					st = ui_window_act(w, &act);
+					if (st == DD_OK)
+					{
+						pf_input in;
+						memset(&in, 0, sizeof in);
+						in.kind = PF_IN_KEY_DOWN;
+						in.key = k;
+						in.mods = mods;
+						st = pf_window_input(DF_WINDOW_MAIN, &in, NULL);
+						in.kind = PF_IN_KEY_UP;
+						(void)pf_window_input(DF_WINDOW_MAIN, &in, NULL);
+					}
 				}
-				break;
+			}
+			else
+			{
+				act.kind = n->role == UI_ROLE_LIST_ITEM && (n->actions & UI_CAN_SELECT) != 0 &&
+				                   dd_string_eq(node_scope(snap, &nodes, match_idx), df_cs("sidebar"))
+				               ? UI_DO_SELECT
+				               : UI_DO_PRESS;
+				st = ui_window_act(w, &act);
 			}
 		}
 	}

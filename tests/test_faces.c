@@ -3483,7 +3483,7 @@ static void should_backfill_face_signatures_without_choosing_between_conflicting
 	free_face_marks_array(&ma);
 	df_placed_faces_free(&edit);
 
-	df_face_book_clear(&book);
+	DD_EXPECT(t, df_face_book_clear(&book, df_face_book_generation(&book)));
 	const bool disk_loaded = df_face_database_load(&db, &disk);
 	df_array all_disk;
 	df_array_init(&all_disk, sizeof(df_picture_marks));
@@ -4319,6 +4319,132 @@ static void should_refuse_an_incompatible_face_database(dd_test* t)
 
 /* ---- Tests 38..43 -------------------------------------------------------------------------------------------- */
 
+typedef struct face_deletion_probe
+{
+	df_face_deletion request;
+	int32_t calls;
+	bool deleted;
+} face_deletion_probe;
+
+static void face_deletion_returned(df_ui_parcel* parcel)
+{
+	face_deletion_probe* probe = (face_deletion_probe*)(df_face_deletion*)parcel;
+	++probe->calls;
+	probe->deleted = probe->request.deleted;
+}
+
+static int32_t count_face_fixture_rows(sqlite3* db, bool stripped)
+{
+	sqlite3_stmt* rows = NULL;
+	const char* sql = stripped ? "SELECT count(*) FROM item_properties WHERE properties = x'ff01fdff0142'"
+	                           : "SELECT count(*) FROM item_properties WHERE properties = x'ff01fdff0142feff0143'";
+	int32_t count = -1;
+	if (sqlite3_prepare_v2(db, sql, -1, &rows, NULL) == SQLITE_OK && sqlite3_step(rows) == SQLITE_ROW)
+	{
+		count = sqlite3_column_int(rows, 0);
+	}
+	sqlite3_finalize(rows);
+	return count;
+}
+
+/* docs/faces.md §3.1: a refused post, unreadable record, skipped update or failed commit must not look like a
+   completed deletion. Put the failure after a full batch so the first batch must be rolled back too. */
+static void should_roll_back_incomplete_face_data_deletion_and_allow_retry(dd_test* t)
+{
+	const df_async_mode previous = df_async_mode_now();
+	df_database* const previous_db = df_async_test_database();
+	df_async_set_mode(DF_ASYNC_DEFERRED);
+	df_location_cache locations;
+	df_location_cache_init(&locations);
+	df_index_state index;
+	df_index_state_init(&index, &locations);
+	df_database db;
+	df_database_init(&db, &index);
+	df_database_serve(&db);
+	df_async_set_test_database(&db);
+	df_expect_bool_eq(t, false, df_database_delete_face_records(&db), "closed index", __FILE__, __LINE__);
+	df_expect_i32_eq(t, SQLITE_OK, sqlite3_open(":memory:", &db.db), "private index", __FILE__, __LINE__);
+
+	/* Packed v1 properties: an unknown property, then a face. The last row starts out malformed. */
+	const char* fixture =
+		"PRAGMA foreign_keys=ON;"
+		"CREATE TABLE item_properties(properties BLOB);"
+		"WITH RECURSIVE n(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM n WHERE i<999)"
+		" INSERT INTO item_properties(rowid,properties) SELECT i,x'ff01fdff0142feff0143' FROM n;"
+		"INSERT INTO item_properties VALUES(x'ff01fe');"
+		"CREATE TABLE failure(mode INTEGER PRIMARY KEY); INSERT INTO failure VALUES(0);"
+		"CREATE TABLE deferred_check(id REFERENCES failure(mode) DEFERRABLE INITIALLY DEFERRED);"
+		"CREATE TRIGGER fault BEFORE UPDATE ON item_properties WHEN old.rowid=1000 BEGIN"
+		" SELECT RAISE(IGNORE) WHERE (SELECT mode FROM failure)=1;"
+		" INSERT INTO deferred_check SELECT -1 WHERE (SELECT mode FROM failure)=2; END;";
+	df_expect_i32_eq(t, SQLITE_OK, sqlite3_exec(db.db, fixture, NULL, NULL, NULL), "seed the index", __FILE__,
+	                 __LINE__);
+
+	face_deletion_probe probe = {0};
+	df_async_refuse_queue_for_tests(DF_QUEUE_DATABASE, true);
+	df_async_refuse_ui_for_tests(true);
+	df_face_search_delete_data(index.faces, &probe.request, face_deletion_returned);
+	df_expect_i32_eq(t, 0, probe.calls, "the refused completion waits for the UI", __FILE__, __LINE__);
+	df_async_refuse_ui_for_tests(false);
+	df_async_refuse_queue_for_tests(DF_QUEUE_DATABASE, false);
+	(void)df_async_drain_ui(64);
+	df_expect_bool_eq(t, true, probe.calls == 1 && !probe.deleted, "queue refusal reaches the UI once", __FILE__,
+	                  __LINE__);
+
+	const char* attempts[] = {
+		"SELECT 1",
+		"UPDATE item_properties SET properties=x'ff01fdff0142feff0143' WHERE rowid=1000; UPDATE failure SET mode=1",
+		"UPDATE failure SET mode=2",
+		"UPDATE failure SET mode=0",
+	};
+	for (int32_t i = 0; i < 4; ++i)
+	{
+		df_expect_i32_eq(t, SQLITE_OK, sqlite3_exec(db.db, attempts[i], NULL, NULL, NULL), "configure the failure",
+		                 __FILE__, __LINE__);
+		df_face_search_delete_data(index.faces, &probe.request, face_deletion_returned);
+		(void)df_async_drain_ui(64);
+		df_expect_i32_eq(t, i + 1, probe.calls, "no completion before database work", __FILE__, __LINE__);
+		(void)df_async_drain(64);
+		df_expect_i32_eq(t, i + 2, probe.calls, "one completion per attempt", __FILE__, __LINE__);
+		df_expect_bool_eq(t, i == 3, probe.deleted, "only the final retry commits", __FILE__, __LINE__);
+		df_expect_bool_eq(t, true, sqlite3_get_autocommit(db.db) != 0, "no transaction left open", __FILE__, __LINE__);
+		df_expect_i32_eq(t, i == 0 ? 1000 : 1001, count_face_fixture_rows(db.db, i == 3),
+		                 "every face kept on failure, only unrelated metadata kept on success", __FILE__, __LINE__);
+	}
+	uint8_t path_buf[DF_PATH_CAP];
+	const dd_string path = df_test_temps_next_path(df_cs(".db"), dd_slice_of(path_buf, sizeof path_buf));
+	df_database_open_faces(&db, path);
+	df_face_book* book = &index.faces->book;
+	DD_EXPECT(t, df_face_book_create(book, df_cs("Ann")) != 0);
+	df_database_perform_writes(&db);
+	probe.request.forget = true;
+	probe.request.book_generation = df_face_book_generation(book);
+	DD_EXPECT(t, df_face_book_create(book, df_cs("Bob")) != 0);
+	df_face_search_delete_data(index.faces, &probe.request, face_deletion_returned);
+	(void)df_async_drain(64);
+	DD_EXPECT(t, probe.deleted && !probe.request.forgotten);
+	const df_roster* current = df_face_book_people(book);
+	DD_EXPECT(t, current->people.count == 2);
+	df_roster_release(current);
+	probe.request.book_generation = df_face_book_generation(book);
+	df_face_search_delete_data(index.faces, &probe.request, face_deletion_returned);
+	(void)df_async_drain(64);
+	DD_EXPECT(t, probe.deleted && probe.request.forgotten);
+	df_database_perform_writes(&db);
+	df_face_book disk;
+	df_face_book_init(&disk);
+	DD_EXPECT(t, df_face_database_load(&db.face_db, &disk));
+	const df_roster* saved = df_face_book_people(&disk);
+	DD_EXPECT(t, saved->people.count == 0);
+	df_roster_release(saved);
+	df_face_book_free(&disk);
+	df_async_set_test_database(previous_db);
+	df_database_destroy(&db);
+	df_index_state_free(&index);
+	df_location_cache_free(&locations);
+	df_async_set_mode(previous);
+}
+
 static void should_keep_writing_after_a_face_database_commit_fails(dd_test* t)
 {
 	uint8_t db_buf[DF_PATH_CAP];
@@ -4538,7 +4664,7 @@ static void should_refuse_changes_to_a_read_only_face_book(dd_test* t)
 	DD_EXPECT_OK(t, df_face_book_to_csv(&book, &csv, NULL));
 	df_face_book_set_read_only(&book, true);
 	const uint64_t before = df_face_book_generation(&book);
-	df_face_book_clear(&book);
+	DD_EXPECT(t, !df_face_book_clear(&book, before));
 
 	const df_roster* r = df_face_book_people(&book);
 	df_expect_bool_eq(t, true,
@@ -4810,6 +4936,8 @@ static void should_finish_lent_face_work_whose_helpers_have_not_run(dd_test* t)
 /* ---- Suite registration -------------------------------------------------------------------------------------- */
 
 static const dd_test_case faces_cases[] = {
+	{"Should roll back incomplete face data deletion and allow retry",
+     should_roll_back_incomplete_face_data_deletion_and_allow_retry},
 	{"Should distinguish a named face from an offer and a contradicted name",
      should_distinguish_a_named_face_from_an_offer_and_a_contradicted_name},
 	{"Should pack a face record as the index keeps it", should_pack_a_face_record_as_the_index_keeps_it},

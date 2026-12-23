@@ -3741,8 +3741,8 @@ msgstr "{} をレンダリングしました。"
 msgid "Rendering was canceled. Nothing was written."
 msgstr "レンダリングはキャンセルされました。何も書き込まれていません。"
 
-msgid "YouTube Short: upright, three minutes at most"
-msgstr "YouTube ショート: 縦向き、最長 3 分"
+msgid "YouTube Short (9:16, max 3 min)"
+msgstr "YouTube ショート (9:16、最長 3 分)"
 
 msgid "Its items run {}, so it fades out at three minutes."
 msgstr "項目の長さが {} のため、3 分でフェードアウトします。"
@@ -4349,11 +4349,11 @@ msgstr "この写真には顔が見つかりませんでした。"
 msgid "This picture has more than one face. Point at the one to name."
 msgstr "この写真には複数の顔があります。名前を付ける顔をポイントしてください。"
 
-msgid "The faces found in {} will be removed and face search turned off. Names in your files are kept."
-msgstr "{} で見つかった顔が削除され、顔検索がオフになります。ファイル内の名前は保持されます。"
+msgid "Face search could not start and is now off."
+msgstr "顔検索を開始できなかったため、現在はオフになっています。"
 
-msgid "The faces found in your pictures will be removed and face search turned off. Names in your files are kept."
-msgstr "画像で見つかった顔が削除され、顔検索がオフになります。ファイル内の名前は保持されます。"
+msgid "Face search will turn off and its results for all photos and videos will be deleted. Names in your files are kept."
+msgstr "顔検索がオフになり、すべての写真と動画の顔検索結果が削除されます。ファイル内の名前は保持されます。"
 
 msgid "1 face"
 msgid_plural "{count} faces"
@@ -4605,6 +4605,11 @@ msgid_plural "{count} hours"
 msgstr[0] "1 時間"
 msgstr[1] "{count} 時間"
 
+msgid "{count} item selected"
+msgid_plural "{count} items selected"
+msgstr[0] "{count} 件の項目を選択"
+msgstr[1] "{count} 件の項目を選択"
+
 msgid "1 face selected"
 msgid_plural "{count} faces selected"
 msgstr[0] "1 個の顔を選択"
@@ -4806,3 +4811,42 @@ msgstr "一致するアプリまたはツールがありません。"
 
 msgid "The copy or move was canceled."
 msgstr "コピーまたは移動がキャンセルされました。"
+
+msgid "Drives"
+msgstr "ドライブ"
+
+msgid "Ratings"
+msgstr "評価"
+
+msgid "Labels"
+msgstr "ラベル"
+
+msgid "Search folders or enter a path"
+msgstr "フォルダーを検索またはパスを入力"
+
+msgid "Search apps and tools"
+msgstr "アプリとツールを検索"
+
+msgid "Copy to"
+msgstr "コピー先"
+
+msgid "Move to"
+msgstr "移動先"
+
+msgid "Conflict - skipped"
+msgstr "競合 - スキップ"
+
+msgid "Run applies all planned actions, not just selected rows."
+msgstr "実行すると、選択した行だけでなく計画されたすべての操作が適用されます。"
+
+msgid "Import history does not check that the destination still exists."
+msgstr "インポート履歴では、移動先がまだ存在するかどうかは確認されません。"
+
+msgid "Scan incomplete. Could not list '{}'. Check the folder and analyze again."
+msgstr "スキャンが不完全です。'{}' の一覧を取得できませんでした。フォルダーを確認して再分析してください。"
+
+msgid "Could not safely undo the sidecar copy. Check '{}'."
+msgstr "サイドカーのコピーを安全に元に戻せませんでした。'{}' を確認してください。"
+
+msgid "File moved. Could not remove the original sidecar '{}'."
+msgstr "ファイルを移動しました。元のサイドカー '{}' を削除できませんでした。"

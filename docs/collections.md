@@ -33,7 +33,8 @@ Roots come from two places and combine into one set:
 An include takes its subfolders unless its folder is set, in [Options](product.md#options), to leave them out: then
 only the files directly in it are members, and a folder made below it later stays out. The setting belongs to a folder
 named by path - a well-known folder or another folder's line - and is saved with the collection; a folder taken out of
-the collection keeps none to come back with. Naming a folder and its descendant does not double-count.
+the collection keeps none to come back with. Saving a change to the roots, exclusions or subfolder settings
+starts a new index walk. Search results refresh when it finishes. Naming a folder and its descendant does not double-count.
 
 A line that is not an existing path is read as a **device or volume label**, since a missing path usually means
 detached storage: a collection defined by label survives re-plugging a drive whose letter changes, and one defined by

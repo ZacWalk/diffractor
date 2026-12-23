@@ -9,6 +9,9 @@
 // UI_MARKDOWN and UI_CANVAS kinds, keeping selection, copy, search and syntax/hex-dump colouring.
 
 #include "ui_document.h"
+#include "model_display.h"
+#include "files.h"
+#include <stdio.h>
 
 #include "app_colors.h"
 #include "libdesktop/platform/clipboard.h"
@@ -16,6 +19,7 @@
 #include "libdesktop/text/compare.h"
 #include "libdesktop/text/strings.h"
 #include "libdesktop/text/syntax.h"
+#include "libdesktop/text/table.h"
 #include "libdesktop/text/wildcard.h"
 #include "libdesktop/ui/snapshot.h"
 
@@ -959,6 +963,255 @@ dd_status df_document_canvas_snapshot(const df_document_canvas_state* self, ld_r
 	return ui_reply_node(reply, &node);
 }
 
+typedef struct df_csv_row
+{
+	uint64_t key;
+	dd_string cells[DF_CSV_COLUMNS];
+} df_csv_row;
+
+void df_csv_clear(df_csv_preview* csv)
+{
+	df_array_free(&csv->rows);
+	df_array_free(&csv->storage);
+	csv->columns = 0;
+}
+
+dd_status df_csv_build(df_csv_preview* csv, const df_document_text* text)
+{
+	df_array_init(&csv->rows, sizeof(df_csv_row));
+	df_array_init(&csv->storage, 1);
+	if (text->lines.count > 4096) return DD_LIMIT;
+	dd_status status = df_array_reserve(&csv->storage, text->text.len);
+	df_array scratch;
+	df_array_init(&scratch, sizeof(dd_string));
+	csv->fields[0] = (ui_field){.use = UI_USE_KEY, .type = UI_TYPE_U64, .at = offsetof(df_csv_row, key)};
+	for (size_t i = 0; i < text->lines.count && status == DD_OK; ++i)
+	{
+		const dd_string line = df_document_text_line(text, i);
+		if (line.len == 0 && i + 1 == text->lines.count) break;
+		bool quoted = false;
+		for (size_t j = 0; j < line.len; ++j)
+		{
+			if (line.p[j] == '"') quoted = !quoted;
+		}
+		if (quoted || line.len > 16384)
+		{
+			status = DD_LIMIT;
+			break;
+		}
+		status = df_array_reserve(&scratch, line.len + 1);
+		if (status != DD_OK) break;
+		size_t count = 0;
+		dd_string* fields = (dd_string*)scratch.p;
+		status = txt_split_csv_cells(line, (dd_slice_string){fields, line.len + 1},
+		                             dd_slice_u8_make(csv->storage.p + csv->storage.count, line.len), true, &count);
+		if (status != DD_OK) break;
+		csv->storage.count += line.len;
+		if (count > DF_CSV_COLUMNS)
+		{
+			status = DD_LIMIT;
+			break;
+		}
+		df_csv_row* row = df_array_push(&csv->rows);
+		if (row == NULL)
+		{
+			status = DD_NO_MEMORY;
+			break;
+		}
+		*row = (df_csv_row){.key = i + 1};
+		memcpy(row->cells, fields, count * sizeof *fields);
+		while (csv->columns < count)
+		{
+			const uint32_t col = csv->columns++;
+			csv->fields[col + 1] = (ui_field){.use = col == 0 ? UI_USE_TITLE : UI_USE_COLUMN,
+			                                  .type = UI_TYPE_STRING,
+			                                  .at = (uint32_t)(offsetof(df_csv_row, cells) + col * sizeof(dd_string)),
+			                                  .width = 128};
+		}
+	}
+	df_array_free(&scratch);
+	if (status != DD_OK) df_csv_clear(csv);
+	return status;
+}
+
+ui_binding df_csv_binding(df_csv_preview* csv)
+{
+	return (ui_binding){.fields = csv->fields,
+	                    .field_count = csv->columns + 1,
+	                    .records = csv->rows.p,
+	                    .count = (uint32_t)csv->rows.count,
+	                    .stride = sizeof(df_csv_row)};
+}
+
+static ui_scroller* preview_scroll(df_preview* p)
+{
+	switch (p->modes.shown)
+	{
+	case 2: return &p->hex.scroll;
+	case 3: return &p->archive.items.scroll;
+	case 4: return &p->scroll.scroll;
+	default: return &p->code.scroll;
+	}
+}
+
+void df_preview_clear(df_preview* p, ui_view* view)
+{
+	if (p->display == NULL) return;
+	p->display->preview_offset_x = preview_scroll(p)->offset.x;
+	p->display->preview_offset_y = preview_scroll(p)->offset.y;
+	memcpy(p->display->preview_find, p->find, sizeof p->find);
+	ui_unbind(view, DF_PREVIEW_CODE);
+	ui_unbind(view, DF_PREVIEW_BYTES);
+	ui_unbind(view, DF_PREVIEW_TABLE);
+	ui_unbind(view, DF_PREVIEW_MARKDOWN);
+	df_csv_clear(&p->csv);
+	df_display_state_release(p->display);
+	p->display = NULL;
+	p->ready = false;
+}
+
+static uint32_t preview_hex_row(float width)
+{
+	return width >= 2560.0f ? 64u : width >= 1280.0f ? 32u : width >= 680.0f ? 16u : 8u;
+}
+
+void df_preview_resize(df_preview* p, ui_view* view)
+{
+	const uint32_t row = preview_hex_row(p->panel.control.bounds.width);
+	if (p->hex.bytes.bytes.len != 0 && p->hex.bytes.row != row)
+	{
+		p->hex.bytes.row = row;
+		ui_update(view, DF_PREVIEW_BYTES);
+	}
+}
+
+static dd_status preview_show(df_preview* p, ui_view* view)
+{
+	df_display_state* d = p->display;
+	const uint32_t mode = d->preview_mode;
+	const bool text = d->preview_buffer != NULL;
+	ui_show(view, DF_PREVIEW_RENDER, text && (d->document.text.language == TXT_LANG_MARKDOWN || p->csv.columns));
+	ui_show(view, DF_PREVIEW_SOURCE, text);
+	ui_show(view, DF_PREVIEW_HEX, d->selected_item_data.count != 0);
+	ui_show(view, DF_PREVIEW_WRAP, mode == 1);
+	p->modes.shown = mode;
+	ui_update(view, DF_PREVIEW_MODES);
+	if (mode == 1)
+	{
+		const txt_language lang = d->document.text.language;
+		const uint32_t flags = UI_DOC_NAVIGATE | (d->preview_wrap ? UI_DOC_WRAP : 0u) |
+		                       (lang != TXT_LANG_PLAIN ? UI_DOC_NUMBERS : 0u);
+		return ui_bind_document(view, DF_PREVIEW_CODE,
+		                        (ui_document){.buffer = d->preview_buffer,
+		                                      .language = (uint32_t)lang,
+		                                      .flags = flags,
+		                                      .generation = ++p->generation});
+	}
+	if (mode == 2)
+	{
+		return ui_bind_bytes(view, DF_PREVIEW_BYTES,
+		                     (ui_bytes){.bytes = dd_slice_u8_make(d->selected_item_data.p, d->selected_item_data.count),
+		                                .row = preview_hex_row(p->panel.control.bounds.width),
+		                                .generation = ++p->generation});
+	}
+	if (mode == 3)
+	{
+		if (p->csv.columns) return ui_bind(view, DF_PREVIEW_TABLE, df_csv_binding(&p->csv));
+		static const ui_field fields[] =
+			{{.use = UI_USE_KEY, .type = UI_TYPE_U64, .at = offsetof(df_archive_item, key)},
+		     {.use = UI_USE_STATE, .type = UI_TYPE_U8, .at = offsetof(df_archive_item, ui_state)},
+		     {.use = UI_USE_TITLE,
+		      .type = UI_TYPE_CHARS,
+		      .at = offsetof(df_archive_item, filename),
+		      .size = DF_PATH_CAP,
+		      .text = DD_STR("Name")},
+		     {.use = UI_USE_COLUMN,
+		      .type = UI_TYPE_BYTES,
+		      .at = offsetof(df_archive_item, uncompressed_size),
+		      .text = DD_STR("Size"),
+		      .width = 88},
+		     {.use = UI_USE_COLUMN,
+		      .type = UI_TYPE_TIME,
+		      .at = offsetof(df_archive_item, modified_seconds),
+		      .text = DD_STR("Modified"),
+		      .width = 144}};
+		return ui_bind(view, DF_PREVIEW_TABLE,
+		               (ui_binding){.fields = fields,
+		                            .field_count = sizeof fields / sizeof fields[0],
+		                            .records = d->archive_items.p,
+		                            .count = (uint32_t)d->archive_items.count,
+		                            .stride = sizeof(df_archive_item)});
+	}
+	if (mode == 4) return ui_bind_text(view, DF_PREVIEW_MARKDOWN, d->document.text.text, ++p->generation);
+	return DD_OK;
+}
+
+bool df_preview_press(df_preview* p, ui_view* view, uint32_t id)
+{
+	df_display_state* d = p->display;
+	if (d == NULL) return false;
+	switch (id)
+	{
+	case DF_PREVIEW_WRAP: d->preview_wrap = !d->preview_wrap; break;
+	case DF_PREVIEW_SOURCE: d->preview_mode = 1; break;
+	case DF_PREVIEW_HEX: d->preview_mode = 2; break;
+	case DF_PREVIEW_RENDER: d->preview_mode = p->csv.columns ? 3u : 4u; break;
+	default: return false;
+	}
+	const dd_status status = preview_show(p, view);
+	if (status != DD_OK) df_log(df_cs("preview"), dd_status_name(status));
+	return true;
+}
+
+void df_preview_sync(df_preview* p, ui_view* view, df_display_state* d, dd_string name, bool archive)
+{
+	const bool ready = d != NULL && (archive ? d->archive_loaded : d->has_document);
+	if (p->display == d && p->ready == ready) return;
+	df_preview_clear(p, view);
+	if (d == NULL) return;
+	(void)df_display_state_retain(d);
+	p->display = d;
+	p->ready = ready;
+	memcpy(p->find, d->preview_find, sizeof p->find);
+	dd_status status = d->preview_status;
+	const size_t count = archive ? d->archive_items.count : d->selected_item_data.count;
+	const bool initial = d->preview_mode == 0;
+	if (ready && count != 0 && initial)
+	{
+		d->preview_mode = archive ? 3u : 2u;
+		if (!archive && df_document_state_is_text(&d->document))
+		{
+			const txt_buffer_config config = {.alloc = df_alloc()};
+			status = txt_buffer_create(&config, df_alloc(), &d->preview_buffer);
+			if (status == DD_OK) status = txt_buffer_set_text(d->preview_buffer, d->document.text.text);
+			if (status == DD_OK)
+			{
+				d->preview_mode = d->document.text.language == TXT_LANG_MARKDOWN ? 4u : 1u;
+				d->preview_wrap = d->document.text.language == TXT_LANG_PLAIN;
+			}
+		}
+	}
+	if (d->preview_buffer != NULL && d->document.text.csv)
+	{
+		const dd_status parsed = df_csv_build(&p->csv, &d->document.text);
+		if (parsed == DD_OK && p->csv.columns && initial) d->preview_mode = 3;
+		if (!p->csv.columns && d->preview_mode == 3) d->preview_mode = 1;
+		if (parsed != DD_OK) df_log(df_cs("CSV shown as source"), dd_status_name(parsed));
+	}
+	const dd_status bound = preview_show(p, view);
+	if (bound != DD_OK) status = bound;
+	preview_scroll(p)->offset = (ui_scroll_point){d->preview_offset_x, d->preview_offset_y};
+	char detail[96] = {0};
+	if (!ready) snprintf(detail, sizeof detail, "Loading...");
+	else if (status != DD_OK) snprintf(detail, sizeof detail, "%s", count ? "Incomplete preview" : "Cannot read file");
+	else if (count == 0) snprintf(detail, sizeof detail, "%s", archive ? "Empty archive" : "Empty file");
+	else if (archive) snprintf(detail, sizeof detail, "%zu entries", count);
+	else if (d->preview_size > count)
+		snprintf(detail, sizeof detail, "First %zu of %llu bytes", count, (unsigned long long)d->preview_size);
+	snprintf(p->caption, sizeof p->caption, "%s%s%.*s", detail, detail[0] ? " - " : "", (int)name.len, name.p);
+	ui_update(view, DF_PREVIEW_TITLE);
+}
+
 /* ---- Self-contained df_document_view ------------------------------------------------------------------------- */
 
 static const ui_def df_document_view_def[] = {
@@ -997,7 +1250,7 @@ dd_status df_document_view_init(df_document_view* self, dd_string name)
 
 	df_document_canvas_init(&self->canvas_state, true);
 
-	txt_buffer_config cfg = {df_alloc()};
+	txt_buffer_config cfg = {.alloc = df_alloc()};
 	return txt_buffer_create(&cfg, df_alloc(), &self->buffer);
 }
 

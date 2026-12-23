@@ -556,7 +556,7 @@ typedef struct df_batch_edit_spec
 	bool changes_presentation;
 	df_icon change_icon;
 	char change_title[DF_LINE_CAP];
-	bool (*still_as_reviewed)(void* ctx, df_files* ff, dd_string path, dd_string xmp_name);
+	df_item_status (*check_review)(void* ctx, df_files* ff, dd_string path, dd_string xmp_name);
 	void (*finished)(void* ctx, dd_view_string written, dd_view_string skipped);
 	void* ctx;
 } df_batch_edit_spec;
@@ -925,7 +925,13 @@ df_item* df_view_state_find_displayed_item_by_path(const df_view_state* self, dd
 bool df_view_state_select_by_name(df_view_state* self, dd_string file_name, bool toggle);
 void df_view_state_select_item(df_view_state* self, uint64_t item_key, bool toggle, bool extend,
                                bool continue_slideshow);
-void df_view_state_select_items(df_view_state* self, const df_item_set* items, bool toggle);
+typedef enum df_selection_mode
+{
+	DF_SELECT_REPLACE,
+	DF_SELECT_ADD,
+	DF_SELECT_TOGGLE
+} df_selection_mode;
+void df_view_state_select_items(df_view_state* self, const df_item_set* items, df_selection_mode mode);
 void df_view_state_unselect_item(df_view_state* self, uint64_t item_key);
 void df_view_state_hover_item(df_view_state* self, uint64_t item_key, bool is_hover);
 bool df_view_state_is_item_displayed(const df_view_state* self, uint64_t item_key);
@@ -1001,7 +1007,7 @@ void df_view_state_open_item(df_view_state* self, uint64_t item_key);
 
 df_item* df_view_state_next_unselected_item(const df_view_state* self);
 df_item* df_view_state_end_item(const df_view_state* self, bool forward);
-df_item* df_view_state_next_item(const df_view_state* self, bool forward, bool extend);
+df_item* df_view_state_next_item(const df_view_state* self, bool forward);
 df_item* df_view_state_next_episode(const df_view_state* self, const df_item* current);
 df_item* df_view_state_next_media_item(const df_view_state* self, bool forward, bool wrap);
 df_item* df_view_state_next_item_where(const df_view_state* self, bool forward, bool wrap,
@@ -1036,9 +1042,17 @@ void df_view_state_modify_items(df_view_state* self, const df_results* results, 
                                 const df_item_set* items_to_modify, const df_metadata_edits* edits);
 void df_view_state_modify_items_batch(df_view_state* self, const df_results* results,
                                       const df_item_set* items_to_modify, const df_batch_edit_spec* spec);
+/* Optional UI notification after Undo state is settled, including a refusal or a partial write. */
+typedef struct df_bulk_completion
+{
+	uint64_t generation;
+	void (*finished)(uint64_t generation, uint64_t id, bool undo, dd_view_string written, dd_view_string skipped);
+} df_bulk_completion;
+
 uint64_t df_view_state_run_bulk_change(df_view_state* self, const df_results* results,
-                                       const struct df_bulk_change* change, const df_item_set* items);
-void df_view_state_undo_bulk_change(df_view_state* self, const df_results* results);
+                                       const struct df_bulk_change* change, const df_item_set* items,
+                                       df_bulk_completion completion);
+void df_view_state_undo_bulk_change(df_view_state* self, const df_results* results, df_bulk_completion completion);
 dd_status df_view_state_bulk_change_items(const df_view_state* self, const struct df_bulk_change* change,
                                           df_item_set* out_items);
 

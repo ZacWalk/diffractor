@@ -83,6 +83,17 @@ typedef struct df_display_state
 	df_document_state document;
 	bool has_document;
 	df_array archive_items; /* df_archive_item */
+	bool archive_loaded;
+	dd_status preview_status;
+	uint64_t preview_size;
+	uint32_t preview_mode;
+	bool preview_wrap;
+	struct txt_buffer* preview_buffer;
+	double preview_offset_x;
+	double preview_offset_y;
+	char preview_find[256];
+	int32_t disk_first_row;
+	int32_t disk_selection;
 	df_display_table_choice table_choices[DF_DISPLAY_MAX_TABLE_CHOICES];
 	size_t table_choice_count;
 

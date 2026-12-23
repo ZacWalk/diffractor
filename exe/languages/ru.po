@@ -3784,8 +3784,8 @@ msgstr "Отрисовано: {}."
 msgid "Rendering was canceled. Nothing was written."
 msgstr "Отрисовка отменена. Ничего не записано."
 
-msgid "YouTube Short: upright, three minutes at most"
-msgstr "YouTube Short: вертикально, не больше трёх минут"
+msgid "YouTube Short (9:16, max 3 min)"
+msgstr "YouTube Short (9:16, до 3 мин.)"
 
 msgid "Its items run {}, so it fades out at three minutes."
 msgstr "Его элементы длятся {}, поэтому через три минуты он плавно затухает."
@@ -4402,11 +4402,11 @@ msgstr "На этой фотографии лиц не найдено."
 msgid "This picture has more than one face. Point at the one to name."
 msgstr "На этой фотографии несколько лиц. Наведите указатель на то, которому нужно указать имя."
 
-msgid "The faces found in {} will be removed and face search turned off. Names in your files are kept."
-msgstr "Лица, найденные на снимках (всего {}), будут удалены, а поиск лиц выключен. Имена в ваших файлах сохранятся."
+msgid "Face search could not start and is now off."
+msgstr "Не удалось запустить поиск лиц. Сейчас он выключен."
 
-msgid "The faces found in your pictures will be removed and face search turned off. Names in your files are kept."
-msgstr "Лица, найденные на ваших снимках, будут удалены, а поиск лиц выключен. Имена в ваших файлах сохранятся."
+msgid "Face search will turn off and its results for all photos and videos will be deleted. Names in your files are kept."
+msgstr "Поиск лиц будет выключен, а его результаты для всех фотографий и видео будут удалены. Имена в ваших файлах сохранятся."
 
 msgid "1 face"
 msgid_plural "{count} faces"
@@ -4678,6 +4678,12 @@ msgstr[0] "1 час"
 msgstr[1] "{count} часа"
 msgstr[2] "{count} часов"
 
+msgid "{count} item selected"
+msgid_plural "{count} items selected"
+msgstr[0] "Выбран {count} элемент"
+msgstr[1] "Выбрано {count} элемента"
+msgstr[2] "Выбрано {count} элементов"
+
 msgid "1 face selected"
 msgid_plural "{count} faces selected"
 msgstr[0] "1 лицо выбрано"
@@ -4881,3 +4887,42 @@ msgstr "Нет подходящих приложений или инструме
 
 msgid "The copy or move was canceled."
 msgstr "Копирование или перемещение отменено."
+
+msgid "Drives"
+msgstr "Диски"
+
+msgid "Ratings"
+msgstr "Рейтинги"
+
+msgid "Labels"
+msgstr "Метки"
+
+msgid "Search folders or enter a path"
+msgstr "Поиск папок или ввод пути"
+
+msgid "Search apps and tools"
+msgstr "Поиск приложений и инструментов"
+
+msgid "Copy to"
+msgstr "Копировать в"
+
+msgid "Move to"
+msgstr "Переместить в"
+
+msgid "Conflict - skipped"
+msgstr "Конфликт - пропущено"
+
+msgid "Run applies all planned actions, not just selected rows."
+msgstr "Запуск применяет все запланированные действия, а не только выбранные строки."
+
+msgid "Import history does not check that the destination still exists."
+msgstr "История импорта не проверяет, существует ли еще папка назначения."
+
+msgid "Scan incomplete. Could not list '{}'. Check the folder and analyze again."
+msgstr "Сканирование не завершено. Не удалось прочитать содержимое '{}'. Проверьте папку и повторите анализ."
+
+msgid "Could not safely undo the sidecar copy. Check '{}'."
+msgstr "Не удалось безопасно отменить копирование сопутствующего файла. Проверьте '{}'."
+
+msgid "File moved. Could not remove the original sidecar '{}'."
+msgstr "Файл перемещен. Не удалось удалить исходный сопутствующий файл '{}'."

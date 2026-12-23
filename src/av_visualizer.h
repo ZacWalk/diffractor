@@ -23,7 +23,8 @@ enum
 	DF_AV_FFT_BUFFER_SIZE_LOG = 10,
 	DF_AV_FFT_BUFFER_SIZE = 1024,
 	DF_AV_VISUALIZER_BAR_COUNT = 32,
-	DF_AV_VISUALIZER_QUEUE_CAP = 64,
+	/* The player buffers a second of PCM plus device lead and a final second of silence. */
+	DF_AV_VISUALIZER_QUEUE_CAP = 128,
 	DF_AV_VISUALIZER_MIN_SAMPLE_BYTES = DF_AV_FFT_BUFFER_SIZE * 4
 };
 
@@ -42,6 +43,8 @@ typedef struct df_av_visualizer
 	size_t head;
 	size_t count;
 	df_av_visualizer_frame current;
+	df_av_visualizer_frame target;
+	double levels[2][DF_AV_VISUALIZER_BAR_COUNT];
 	double last_step_time;
 	bool has_stepped;
 } df_av_visualizer;

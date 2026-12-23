@@ -175,7 +175,7 @@ typedef struct df_view_options_state
 	ui_box_state maint_card;
 	ui_box_state faces_card;
 	ui_label_state local_title;
-	ui_icon_state col_icon;
+	ui_canvas_state col_icon;
 	ui_label_state col_title;
 	ui_label_state col_desc;
 	ui_button_state col_link;
@@ -220,22 +220,22 @@ typedef struct df_view_options_state
 	ui_button_state faces_delete;
 
 	ui_box_state view_header;
-	ui_icon_state view_icon;
+	ui_canvas_state view_icon;
 	ui_label_state view_title;
 	ui_label_state view_desc;
 
 	ui_box_state sidebar_header;
-	ui_icon_state sidebar_icon;
+	ui_canvas_state sidebar_icon;
 	ui_label_state sidebar_title;
 	ui_label_state sidebar_desc;
 
 	ui_box_state edit_header;
-	ui_icon_state edit_icon;
+	ui_canvas_state edit_icon;
 	ui_label_state edit_title;
 	ui_label_state edit_desc;
 
 	ui_box_state gen_header;
-	ui_icon_state gen_icon;
+	ui_canvas_state gen_icon;
 	ui_label_state gen_title;
 	ui_label_state gen_desc;
 	struct
@@ -627,21 +627,22 @@ static const ui_def options_def[] = {
      .align = UI_ALIGN_CENTRE},
 
 	/* 1. Your collection */
-	{.kind = UI_ROW,
+	{.kind = UI_COLUMN,
      .children = 2,
      .gap = 8,
      .pad = 8,
      .flags = UI_PANEL,
      .state = offsetof(df_view_options_state, col_header)},
-	{.kind = UI_ICON,
+	{.kind = UI_ROW, .children = 2, .gap = 8},
+	{.kind = UI_CANVAS,
      .id = OPT_ID_COL_HEADER_ICON,
-     .width = 24,
-     .height = 24,
+     .width = 36,
+     .height = 36,
      .icon = DF_ICON_SET,
      .state = offsetof(df_view_options_state, col_icon)},
-	{.kind = UI_COLUMN, .children = 2, .grow = 1},
 	{.kind = UI_LABEL,
      .id = OPT_ID_COL_HEADER_TITLE,
+     .grow = 1,
      .style = UI_TEXT_HEADING,
      .flags = UI_WRAP,
      .label = DF_T_COLLECTION_TITLE,
@@ -863,21 +864,22 @@ static const ui_def options_def[] = {
      .state = offsetof(df_view_options_state, faces_delete)},
 
 	/* 2. Viewing and playback */
-	{.kind = UI_ROW,
+	{.kind = UI_COLUMN,
      .children = 2,
      .gap = 8,
      .pad = 8,
      .flags = UI_PANEL,
      .state = offsetof(df_view_options_state, view_header)},
-	{.kind = UI_ICON,
+	{.kind = UI_ROW, .children = 2, .gap = 8},
+	{.kind = UI_CANVAS,
      .id = OPT_ID_VIEW_HEADER_ICON,
-     .width = 24,
-     .height = 24,
+     .width = 36,
+     .height = 36,
      .icon = DF_ICON_PREVIEW,
      .state = offsetof(df_view_options_state, view_icon)},
-	{.kind = UI_COLUMN, .children = 2, .grow = 1},
 	{.kind = UI_LABEL,
      .id = OPT_ID_VIEW_HEADER_TITLE,
+     .grow = 1,
      .style = UI_TEXT_HEADING,
      .flags = UI_WRAP,
      .label = DF_T_OPTIONS_SECTION_VIEWING,
@@ -894,22 +896,23 @@ static const ui_def options_def[] = {
 	OPT_FORM_CARD(OPT_ON_THIS_DAY, OPT_ID_FORM_ON_THIS_DAY),
 
 	/* 3. Sidebar */
-	{.kind = UI_ROW,
+	{.kind = UI_COLUMN,
      .id = OPT_ID_SIDEBAR_HEADER,
      .children = 2,
      .gap = 8,
      .pad = 8,
      .flags = UI_PANEL,
      .state = offsetof(df_view_options_state, sidebar_header)},
-	{.kind = UI_ICON,
+	{.kind = UI_ROW, .children = 2, .gap = 8},
+	{.kind = UI_CANVAS,
      .id = OPT_ID_SIDEBAR_HEADER_ICON,
-     .width = 24,
-     .height = 24,
+     .width = 36,
+     .height = 36,
      .icon = DF_ICON_NAVIGATION,
      .state = offsetof(df_view_options_state, sidebar_icon)},
-	{.kind = UI_COLUMN, .children = 2, .grow = 1},
 	{.kind = UI_LABEL,
      .id = OPT_ID_SIDEBAR_HEADER_TITLE,
+     .grow = 1,
      .style = UI_TEXT_HEADING,
      .flags = UI_WRAP,
      .label = DF_T_CUSTOMISE_SIDEBAR_TITLE,
@@ -925,21 +928,22 @@ static const ui_def options_def[] = {
 	OPT_FORM_CARD(OPT_TAGS, OPT_ID_FORM_TAGS),
 
 	/* 4. Editing and saving */
-	{.kind = UI_ROW,
+	{.kind = UI_COLUMN,
      .children = 2,
      .gap = 8,
      .pad = 8,
      .flags = UI_PANEL,
      .state = offsetof(df_view_options_state, edit_header)},
-	{.kind = UI_ICON,
+	{.kind = UI_ROW, .children = 2, .gap = 8},
+	{.kind = UI_CANVAS,
      .id = OPT_ID_EDIT_HEADER_ICON,
-     .width = 24,
-     .height = 24,
+     .width = 36,
+     .height = 36,
      .icon = DF_ICON_EDIT,
      .state = offsetof(df_view_options_state, edit_icon)},
-	{.kind = UI_COLUMN, .children = 2, .grow = 1},
 	{.kind = UI_LABEL,
      .id = OPT_ID_EDIT_HEADER_TITLE,
+     .grow = 1,
      .style = UI_TEXT_HEADING,
      .flags = UI_WRAP,
      .label = DF_T_OPTIONS_SECTION_EDITING,
@@ -954,21 +958,22 @@ static const ui_def options_def[] = {
 	OPT_FORM_CARD(OPT_ENCODING, OPT_ID_FORM_ENCODING),
 
 	/* 5. General */
-	{.kind = UI_ROW,
+	{.kind = UI_COLUMN,
      .children = 2,
      .gap = 8,
      .pad = 8,
      .flags = UI_PANEL,
      .state = offsetof(df_view_options_state, gen_header)},
-	{.kind = UI_ICON,
+	{.kind = UI_ROW, .children = 2, .gap = 8},
+	{.kind = UI_CANVAS,
      .id = OPT_ID_GEN_HEADER_ICON,
-     .width = 24,
-     .height = 24,
+     .width = 36,
+     .height = 36,
      .icon = DF_ICON_SETTINGS,
      .state = offsetof(df_view_options_state, gen_icon)},
-	{.kind = UI_COLUMN, .children = 2, .grow = 1},
 	{.kind = UI_LABEL,
      .id = OPT_ID_GEN_HEADER_TITLE,
+     .grow = 1,
      .style = UI_TEXT_HEADING,
      .flags = UI_WRAP,
      .label = DF_T_OPTIONS_SECTION_GENERAL,
@@ -988,21 +993,13 @@ static const ui_def options_def[] = {
 #undef OPT_CARDS
 #undef OPT_CARD_LAYOUT
 
-/* Both accents contrast with the light and dark panel fills. */
-#define OPT_SECTION_INK UINT32_C(0xFFC7782D)
 static df_view_options_state state = {
 	.view = {.def = options_def,
              .count = (uint32_t)(sizeof options_def / sizeof options_def[0]),
              .size = (uint32_t)sizeof(df_view_options_state),
              .name = DD_STR("options")},
-	.col_icon = {.color = OPT_SECTION_INK},
-	.view_icon = {.color = OPT_SECTION_INK},
-	.sidebar_icon = {.color = OPT_SECTION_INK},
-	.edit_icon = {.color = OPT_SECTION_INK},
-	.gen_icon = {.color = OPT_SECTION_INK},
 	.faces_delete_icon = {.color = UINT32_C(0xFF0069BB)},
 };
-#undef OPT_SECTION_INK
 
 /* ---- Folder & screen helpers --------------------------------------------------------------------------------- */
 
@@ -1967,7 +1964,7 @@ void df_view_options_save(void)
 	uint32_t invalid = DF_VIEW_INVALID_REFRESH_ITEMS | DF_VIEW_INVALID_MEDIA_ELEMENTS | DF_VIEW_INVALID_OPTIONS_SAVE;
 	if (collection_changed)
 	{
-		invalid |= DF_VIEW_INVALID_INDEX_SUMMARY;
+		invalid |= DF_VIEW_INVALID_INDEX;
 	}
 	if (read_nfo_changed)
 	{
@@ -2064,7 +2061,7 @@ static void options_activate(df_view_state* s, ld_size extent)
 		ui_show(&state.view, OPT_ID_COL_LOCAL_DROPBOX, state.local.dropbox_photos.len > 0);
 		ui_show(&state.view, OPT_ID_COL_FOLDERS_EMPTY, state.folders_repeat.count == 0);
 		ui_show(&state.view, OPT_ID_COL_FOLDERS_REPEAT, state.folders_repeat.count > 0);
-		state.scroll.scroll.offset.y = 0.0f;
+		state.scroll.scroll.offset.y = 0.0;
 		ui_update_view(&state.view);
 		if (state.section == DF_OPTIONS_SECTION_SIDEBAR)
 		{
@@ -2138,7 +2135,10 @@ static const df_view_bars* options_bars(df_view_state* s)
 static void on_delete_faces_done(void* ctx, bool deleted)
 {
 	(void)ctx;
-	if (deleted)
+	/* The index can be cleared even when the separate request to forget names failed. */
+	const df_settings* current = df_setting();
+	if (deleted ||
+	    ((state.opened.faces.photos || state.opened.faces.videos) && !current->faces.photos && !current->faces.videos))
 	{
 		state.faces_photos.value = UI_CHECK_OFF;
 		state.faces_videos.value = UI_CHECK_OFF;
@@ -2151,6 +2151,10 @@ static void on_delete_faces_done(void* ctx, bool deleted)
 
 static uint32_t options_view_fn(void* app, ui_view* view, const ui_event* e, ui_reply* reply)
 {
+	if (df_frame_task_event(view, e, DF_VIEW_TYPE_OPTIONS))
+	{
+		return UI_DONE;
+	}
 	(void)app;
 
 	if (e->type == UI_Q_TOOLTIP)
@@ -2176,8 +2180,8 @@ static uint32_t options_view_fn(void* app, ui_view* view, const ui_event* e, ui_
 	if (e->type == UI_EV_TIMER && e->id == OPT_TIMER_SHOW_SECTION)
 	{
 		(void)ui_view_timer(view, OPT_TIMER_SHOW_SECTION, 0);
-		state.scroll.scroll.offset.y += state.sidebar_header.control.bounds.y - state.scroll.control.bounds.y -
-		                                OPT_VIEW_PAD;
+		state.scroll.scroll.offset.y += (double)(state.sidebar_header.control.bounds.y - state.scroll.control.bounds.y -
+		                                         OPT_VIEW_PAD);
 		ui_update_view(view);
 		return UI_DONE;
 	}

@@ -34,9 +34,7 @@ enum
 	DF_C64_CARTRIDGE_TITLE_CAP = 128
 };
 
-/* Computes the size the C64's picture is drawn at in avail: as large as fits, keeping its aspect, and at a whole
-   multiple of its pixels when that gives up at most a fifth of the size. Writes whether a whole multiple was chosen
-   to *out_whole (may be NULL). */
+/* The largest picture that fits without stretching. out_whole, if supplied, reports an integer scale. */
 ld_size df_fit_c64_picture(ld_size avail, bool* out_whole);
 
 /* Returns true if type is a Commodore 64 cartridge (.crt). */
@@ -61,6 +59,8 @@ typedef struct df_c64_disk_state
 	int32_t rows;
 	uint8_t runs[C64_LISTING_MAX_ROWS];
 	int32_t start_row;
+	int32_t first_row;
+	int32_t visible_rows;
 
 	ld_rect bounds;
 	ld_rect listing_bounds;

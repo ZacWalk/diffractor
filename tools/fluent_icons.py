@@ -81,7 +81,7 @@ ICONS: dict[str, tuple[str, bool]] = {
     "world": ("globe", False),
     "mail": ("mail", False),
     "share": ("share", False),
-    "navigation": ("line_horizontal_3", False),
+    "navigation": ("panel_left", False),
     "next": ("arrow_right", False),
     "next_image": ("image_arrow_forward", False),
     "network": ("server", False),

@@ -12,6 +12,7 @@
 #define DF_VIEW_FACES_H
 
 #include "app_icons.h"
+#include "app_text_ids.h"
 #include "df_base.h"
 #include "libdesktop/sys/path.h"
 #include "libdesktop/ui/controls.h"
@@ -81,6 +82,7 @@ typedef struct df_faces_shown
 	/* In a video, the frame the face was found in, in milliseconds: docs/faces.md#33-videos. */
 	bool has_frame_ms;
 	uint32_t frame_ms;
+	dd_string file_name_of_person; /* Interned metadata name before resolving former names. */
 } df_faces_shown;
 
 static inline bool df_faces_shown_has_area(const df_faces_shown* s)
@@ -110,6 +112,8 @@ typedef struct df_faces_view_model
 	const df_face_store* store;  /* retained, may be NULL */
 	const df_overview* overview; /* retained, may be NULL */
 	df_array people;             /* df_faces_view_person, most pictures first */
+	df_array hidden_regions;     /* df_faces_shown without a detector match */
+	df_array not_face_regions;   /* df_faces_shown without a detector match */
 	df_faces_scope scope;        /* the folder Unknown was limited to when this was made */
 	df_array scoped_runs;        /* uint8_t (0 or 1), one per run in store */
 	df_array named_by_folder;    /* uint32_t: sorted faces of the one group of Unknown the folder's name is
@@ -155,6 +159,7 @@ typedef struct df_face_name_plan
 
 void df_face_name_plan_init(df_face_name_plan* plan);
 void df_face_name_plan_free(df_face_name_plan* plan);
+dd_status df_plan_person_rename(const df_faces_view_person* person, dd_string to, df_face_name_plan* plan);
 
 /* Plans name edits for every picture whose book decisions differ from its file regions. Caller frees out. */
 dd_status df_plan_name_writes(struct df_index_state* index, df_face_book* book, df_face_name_plan* out);
@@ -415,8 +420,8 @@ void df_view_faces_record_moved(const df_face_moved* m);
 bool df_view_faces_find_moved(uint32_t face, df_face_moved* out);
 void df_view_faces_set_selection_labels(dd_string title, dd_string detail, dd_string confirm_label,
                                         dd_string remove_label, dd_string delete_label);
-void df_view_faces_set_panel_progress(dd_string text, bool photos, bool videos, bool pause_visible,
-                                      dd_string pause_text, dd_string book_text, bool delete_enabled);
+void df_view_faces_set_panel_progress(dd_string text, bool photos, bool videos, bool pause_visible, df_text_id action,
+                                      dd_string book_text, bool delete_enabled);
 void df_view_faces_request_crop_for(const df_faces_shown* face, int32_t edge);
 const df_image* df_view_faces_find_crop_image(const df_faces_shown* face);
 

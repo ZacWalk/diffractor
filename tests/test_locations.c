@@ -98,7 +98,8 @@ static void test_overview_release_fn(df_shared* s)
 
 static df_overview* make_test_overview(void)
 {
-	df_overview* o = (df_overview*)df_shared_alloc(sizeof(df_overview), DF_SHARED_FACE_OVERVIEW, test_overview_release_fn);
+	df_overview* o = (df_overview*)df_shared_alloc(sizeof(df_overview), DF_SHARED_FACE_OVERVIEW,
+	                                               test_overview_release_fn);
 	if (o != NULL)
 	{
 		df_array_init(&o->people, sizeof(df_face_person));
@@ -181,8 +182,8 @@ static void should_group_sidebar_map_by_place(dd_test* t)
 	df_expect_u32_eq(t, 2u, heat, "map heat accumulates repeated coordinates", __FILE__, __LINE__);
 	if (df_expect_size_eq(t, 1u, histograms->location_groups.count, "one place group", __FILE__, __LINE__))
 	{
-		const df_location_group_entry* entry =
-			(const df_location_group_entry*)df_array_at(&histograms->location_groups, 0);
+		const df_location_group_entry* entry = (const df_location_group_entry*)df_array_at(&histograms->location_groups,
+		                                                                                   0);
 		df_expect_u32_eq(t, 2u, entry->group.count, "place group count", __FILE__, __LINE__);
 		df_expect_bool_eq(t, true, entry->group.country.len > 0, "place group country", __FILE__, __LINE__);
 		const df_gps centroid = df_gps_make(entry->group.latitude_sum / (double)entry->group.count,
@@ -192,7 +193,7 @@ static void should_group_sidebar_map_by_place(dd_test* t)
 	}
 
 	const char* const places[] = {"Athens", "Berlin", "Dublin", "Helsinki", "Lisbon",
-	                              "London", "Madrid", "Paris", "Rome", "Vienna"};
+	                              "London", "Madrid", "Paris",  "Rome",     "Vienna"};
 	const size_t count = sizeof places / sizeof places[0];
 	for (size_t i = 0; i < count; ++i)
 	{
@@ -232,8 +233,7 @@ static void should_build_tile_user_agent(dd_test* t)
 	                       ver.p != NULL ? (const char*)ver.p : "");
 	const dd_string expected = n > 0 ? dd_string_make((const uint8_t*)exp_buf, (size_t)n) : df_string_empty();
 
-	df_expect_text_ieq(t, expected, ua, "tile user agent: stable product, version and contact url", __FILE__,
-	                   __LINE__);
+	df_expect_text_ieq(t, expected, ua, "tile user agent: stable product, version and contact url", __FILE__, __LINE__);
 
 	bool has_invalid = false;
 	for (size_t i = 0; i < ua.len; ++i)
@@ -438,8 +438,8 @@ static void should_budget_expired_tile_pruning(dd_test* t)
 	df_expect_i64_eq(t, 4103, df_tile_cache_db_count(&db), "tile cache: stored before prune", __FILE__, __LINE__);
 
 	df_tile_cache_db_prune_limits(&db, 30, DF_TILE_CACHE_MAX_BYTES);
-	df_expect_i64_eq(t, 7, df_tile_cache_db_count(&db),
-	                 "tile cache: one maintenance pass removes only its row budget", __FILE__, __LINE__);
+	df_expect_i64_eq(t, 7, df_tile_cache_db_count(&db), "tile cache: one maintenance pass removes only its row budget",
+	                 __FILE__, __LINE__);
 
 	df_tile_cache_db_prune_limits(&db, 30, DF_TILE_CACHE_MAX_BYTES);
 	df_expect_i64_eq(t, 3, df_tile_cache_db_count(&db), "tile cache: a later pass finishes expired cleanup", __FILE__,
@@ -533,8 +533,8 @@ static void should_keep_tiles_inside_the_retention_window(dd_test* t)
 	df_tile_cache_db_flush(&db);
 	df_tile_cache_db_prune_limits(&db, 0, 1);
 
-	df_expect_i64_eq(t, 4, df_tile_cache_db_count(&db), "tile cache: recently fetched tiles survive any cap",
-	                 __FILE__, __LINE__);
+	df_expect_i64_eq(t, 4, df_tile_cache_db_count(&db), "tile cache: recently fetched tiles survive any cap", __FILE__,
+	                 __LINE__);
 	df_expect_u32_eq(t, 0u, df_tile_cache_writes_since_prune(&db),
 	                 "tile cache: protected tiles over the cap do not reschedule idle prune passes", __FILE__,
 	                 __LINE__);
@@ -587,8 +587,7 @@ static void should_resolve_tile_cache_db_beside_index_db(dd_test* t)
 	const dd_string expected = df_path_combine(base, df_cs("map-tiles-cache.db"),
 	                                           dd_slice_of(expected_buf, sizeof expected_buf));
 
-	df_expect_text_ieq(t, expected, db_path, "tile cache location: database beside index database", __FILE__,
-	                   __LINE__);
+	df_expect_text_ieq(t, expected, db_path, "tile cache location: database beside index database", __FILE__, __LINE__);
 
 	sys_file_info info;
 	df_expect_bool_eq(t, true, sys_path_info(base, &info, NULL) == DD_OK, "tile cache location: base folder exists",
@@ -720,8 +719,7 @@ static void should_download_only_the_map_tiles_still_shown(dd_test* t)
 	/* Shown again, the tiles let go are fetched again. */
 	df_map_tile_cache_show(&f.cache, (df_map_tile_id_view){initial, 3});
 	(void)df_async_drain(10000);
-	df_expect_size_eq(t, 3u, f.downloaded.count, "tile fetch: tiles let go can be asked for again", __FILE__,
-	                  __LINE__);
+	df_expect_size_eq(t, 3u, f.downloaded.count, "tile fetch: tiles let go can be asked for again", __FILE__, __LINE__);
 
 	tile_fetch_fixture_free(&f);
 }
@@ -760,8 +758,7 @@ static void should_download_the_most_wanted_map_tile_first(dd_test* t)
 		const df_map_tile_id* d0 = (const df_map_tile_id*)df_array_at(&f.downloaded, 0);
 		const df_map_tile_id* d1 = (const df_map_tile_id*)df_array_at(&f.downloaded, 1);
 		const df_map_tile_id* d2 = (const df_map_tile_id*)df_array_at(&f.downloaded, 2);
-		df_expect_bool_eq(t, true,
-		                  df_map_tile_id_eq(*d0, c) && df_map_tile_id_eq(*d1, b) && df_map_tile_id_eq(*d2, a),
+		df_expect_bool_eq(t, true, df_map_tile_id_eq(*d0, c) && df_map_tile_id_eq(*d1, b) && df_map_tile_id_eq(*d2, a),
 		                  "tile fetch: the newest ranking decides the order", __FILE__, __LINE__);
 	}
 
@@ -790,8 +787,8 @@ static void should_not_ask_again_at_once_for_a_map_tile_that_failed(dd_test* t)
 
 	df_map_tile_cache_show(&f.cache, (df_map_tile_id_view){&a, 1});
 	(void)df_async_drain(10000);
-	df_expect_size_eq(t, 1u, f.downloaded.count,
-	                  "tile fetch: drawn again a moment later, it is not asked for again", __FILE__, __LINE__);
+	df_expect_size_eq(t, 1u, f.downloaded.count, "tile fetch: drawn again a moment later, it is not asked for again",
+	                  __FILE__, __LINE__);
 	df_expect_i32_eq(t, 0, f.invalidations, "tile fetch: and nothing is drawn again for it", __FILE__, __LINE__);
 
 	tile_fetch_fixture_free(&f);
@@ -879,8 +876,8 @@ static void should_publish_prepared_map_marker_snapshots(dd_test* t)
 		markers[i].count = 1;
 	}
 
-	const df_map_marker_snapshot* snapshot =
-		df_map_engine_prepare_marker_snapshot((df_map_marker_view){markers, 100}, 16);
+	const df_map_marker_snapshot* snapshot = df_map_engine_prepare_marker_snapshot((df_map_marker_view){markers, 100},
+	                                                                               16);
 	if (!df_expect_bool_eq(t, true, snapshot != NULL && snapshot->has_markers, "map markers: snapshot has markers",
 	                       __FILE__, __LINE__))
 	{
@@ -991,8 +988,7 @@ static void should_clear_map_marker_hits_when_snapshot_changes(dd_test* t)
 	const df_map_marker m = {prague, 1};
 
 	df_map_engine_set_location(&engine, prague, bounds, NULL);
-	const df_map_marker_snapshot* snapshot =
-		df_map_engine_prepare_marker_snapshot((df_map_marker_view){&m, 1}, 16);
+	const df_map_marker_snapshot* snapshot = df_map_engine_prepare_marker_snapshot((df_map_marker_view){&m, 1}, 16);
 	df_map_engine_set_marker_snapshot(&engine, snapshot);
 	df_map_marker_snapshot_release(snapshot);
 
@@ -1142,8 +1138,7 @@ static void should_rotate_globe_by_drag(dd_test* t)
 	const df_gps north = df_globe_view_from_drag(start, (ld_point){0, (int32_t)(radius / 2.0)}, radius);
 	df_expect_near(t, 45.0, north.latitude, 0.0001, "globe: dragging down looks north", __FILE__, __LINE__);
 
-	const df_gps clamped =
-		df_globe_view_from_drag(df_gps_make(80.0, 0.0), (ld_point){0, (int32_t)radius}, radius);
+	const df_gps clamped = df_globe_view_from_drag(df_gps_make(80.0, 0.0), (ld_point){0, (int32_t)radius}, radius);
 	df_expect_near(t, 90.0, clamped.latitude, 0.0001, "globe: the pole is as far as the view tilts", __FILE__,
 	               __LINE__);
 	df_expect_near(t, -90.0,
@@ -1151,8 +1146,8 @@ static void should_rotate_globe_by_drag(dd_test* t)
 	               0.0001, "globe: in both directions", __FILE__, __LINE__);
 
 	/* Turning past the date line has to stay continuous: a jump here reads as the globe flipping. */
-	const df_gps crossed =
-		df_globe_view_from_drag(df_gps_make(0.0, -170.0), (ld_point){(int32_t)(radius / 3.0), 0}, radius);
+	const df_gps crossed = df_globe_view_from_drag(df_gps_make(0.0, -170.0), (ld_point){(int32_t)(radius / 3.0), 0},
+	                                               radius);
 	df_expect_near(t, 160.0, crossed.longitude, 0.0001, "globe: the view wraps through the date line", __FILE__,
 	               __LINE__);
 	df_expect_near(t, -179.0, df_globe_wrap_longitude(181.0), 0.0001, "globe: wrapping is symmetric", __FILE__,
@@ -1167,8 +1162,7 @@ static void should_rotate_globe_by_drag(dd_test* t)
 	df_expect_bool_eq(t, true, df_gps_is_valid(df_gps_make(0.0, df_globe_wrap_longitude(540.0))),
 	                  "globe: from either direction", __FILE__, __LINE__);
 
-	df_expect_bool_eq(t, true,
-	                  df_globe_view_from_drag(start, (ld_point){50, 50}, 0.0).longitude == start.longitude,
+	df_expect_bool_eq(t, true, df_globe_view_from_drag(start, (ld_point){50, 50}, 0.0).longitude == start.longitude,
 	                  "globe: an unlaid-out globe cannot turn", __FILE__, __LINE__);
 }
 
@@ -1276,15 +1270,18 @@ static void should_place_a_coordinate_under_the_pointer(dd_test* t)
 	}
 
 	df_gps centred = df_gps_empty();
-	df_expect_bool_eq(t, true, df_globe_view_placing(df_gps_make(43.5, 16.4), 0.0, 0.0, df_gps_make(0.0, 0.0), &centred),
+	df_expect_bool_eq(t, true,
+	                  df_globe_view_placing(df_gps_make(43.5, 16.4), 0.0, 0.0, df_gps_make(0.0, 0.0), &centred),
 	                  "globe placing: a coordinate can be put at the centre", __FILE__, __LINE__);
 	df_expect_near(t, 43.5, centred.latitude, 0.0001, "globe placing: by facing it", __FILE__, __LINE__);
 	df_expect_near(t, 16.4, centred.longitude, 0.0001, "globe placing: squarely", __FILE__, __LINE__);
 
 	df_gps unused = df_gps_empty();
-	df_expect_bool_eq(t, false, df_globe_view_placing(df_gps_make(10.0, 10.0), 0.9, 0.9, df_gps_make(0.0, 0.0), &unused),
+	df_expect_bool_eq(t, false,
+	                  df_globe_view_placing(df_gps_make(10.0, 10.0), 0.9, 0.9, df_gps_make(0.0, 0.0), &unused),
 	                  "globe placing: a point off the disc has no view", __FILE__, __LINE__);
-	df_expect_bool_eq(t, false, df_globe_view_placing(df_gps_make(85.0, 10.0), 0.5, 0.0, df_gps_make(0.0, 0.0), &unused),
+	df_expect_bool_eq(t, false,
+	                  df_globe_view_placing(df_gps_make(85.0, 10.0), 0.5, 0.0, df_gps_make(0.0, 0.0), &unused),
 	                  "globe placing: nor one a parallel that small cannot reach", __FILE__, __LINE__);
 	df_expect_bool_eq(t, false, df_globe_view_placing(df_gps_empty(), 0.0, 0.0, df_gps_make(0.0, 0.0), &unused),
 	                  "globe placing: nor a coordinate that is not one", __FILE__, __LINE__);
@@ -1319,8 +1316,7 @@ static explore_test_item* add_explore_item(df_array* items, const char* extensio
 	item->file.ft = df_files_file_type_from_name(item->file.name);
 	item->file.has_metadata = true;
 	item->file.metadata = df_item_metadata_empty();
-	const int64_t stamp =
-		(int64_t)txt_date_from_days(day).intervals + (int64_t)(TXT_DATE_INTERVALS_PER_DAY / 2u);
+	const int64_t stamp = (int64_t)txt_date_from_days(day).intervals + (int64_t)(TXT_DATE_INTERVALS_PER_DAY / 2u);
 	df_date_pack_add_utc(&item->file.metadata.dates, DF_DATE_SOURCE_EXIF_ORIGINAL, stamp);
 	if (country != NULL && country[0] != 0)
 	{
@@ -1472,15 +1468,15 @@ static void should_count_explore_parts_as_their_searches_list(dd_test* t)
 
 	df_expect_i32_eq(t, 2021, model->first_year, "explore: the timeline starts with the first year holding anything",
 	                 __FILE__, __LINE__);
-	df_expect_u32_eq(t, (uint32_t)items.count, df_explore_counts_total(&model->total),
-	                 "explore: and counts every item", __FILE__, __LINE__);
+	df_expect_u32_eq(t, (uint32_t)items.count, df_explore_counts_total(&model->total), "explore: and counts every item",
+	                 __FILE__, __LINE__);
 	if (df_expect_size_eq(t, 2u, model->trips.count, "explore: two trips away from home", __FILE__, __LINE__))
 	{
 		const df_explore_trip* croatia = (const df_explore_trip*)df_array_at(&model->trips, 0);
 		df_expect_text_ieq(t, df_cs("Croatia"), df_cs(croatia->place.name), "explore: the newest first, abroad",
 		                   __FILE__, __LINE__);
-		df_expect_bool_eq(t, true, croatia->place.level == DF_LOCATION_LEVEL_COUNTRY, "explore: labelled by its country",
-		                  __FILE__, __LINE__);
+		df_expect_bool_eq(t, true, croatia->place.level == DF_LOCATION_LEVEL_COUNTRY,
+		                  "explore: labelled by its country", __FILE__, __LINE__);
 		df_expect_u32_eq(t, df_explore_day(2025, 7, 5), croatia->first_day, "explore: from its first day", __FILE__,
 		                 __LINE__);
 		df_expect_u32_eq(t, df_explore_day(2025, 7, 12), croatia->last_day,
@@ -1497,8 +1493,8 @@ static void should_count_explore_parts_as_their_searches_list(dd_test* t)
 	{
 		const df_explore_trip* trip = (const df_explore_trip*)df_array_at(&model->trips, i);
 		const df_search s = df_explore_trip_search(trip);
-		df_expect_u32_eq(t, trip->count, count_listed_explore(&items, &s),
-		                 "explore: trip search lists what it counted", __FILE__, __LINE__);
+		df_expect_u32_eq(t, trip->count, count_listed_explore(&items, &s), "explore: trip search lists what it counted",
+		                 __FILE__, __LINE__);
 	}
 
 	bool croatia_2025 = false;
@@ -1560,8 +1556,8 @@ static void should_count_explore_parts_as_their_searches_list(dd_test* t)
 	/* 1 January 2025 was a Wednesday, so its week starts with the year rather than on the Monday before. */
 	if (df_expect_bool_eq(t, true, new_year != NULL, "explore: a week starts with the new year", __FILE__, __LINE__))
 	{
-		df_expect_u32_eq(t, df_explore_day(2025, 1, 5), new_year->last_day, "explore: and ends on its Sunday",
-		                 __FILE__, __LINE__);
+		df_expect_u32_eq(t, df_explore_day(2025, 1, 5), new_year->last_day, "explore: and ends on its Sunday", __FILE__,
+		                 __LINE__);
 	}
 
 	uint32_t videos = 0;
@@ -1652,8 +1648,8 @@ static void should_fold_the_older_years_on_the_explore_timeline(dd_test* t)
 	df_explore_request_free(&typed);
 	if (df_expect_bool_eq(t, true, from_2017 != NULL, "explore older years: from_2017 built", __FILE__, __LINE__))
 	{
-		df_expect_i32_eq(t, 1985, from_2017->first_year,
-		                 "explore older years: a typed start year leaves nothing out", __FILE__, __LINE__);
+		df_expect_i32_eq(t, 1985, from_2017->first_year, "explore older years: a typed start year leaves nothing out",
+		                 __FILE__, __LINE__);
 		df_expect_i32_eq(t, 2017, df_explore_model_busy_first_year(from_2017),
 		                 "explore older years: it starts the years shown unfolded", __FILE__, __LINE__);
 		const df_search tail_s = df_explore_tail_search(from_2017);
@@ -1730,8 +1726,8 @@ static void should_count_explore_calendar_dates_as_their_searches_list(dd_test* 
 		return;
 	}
 
-	const df_explore_column* birthday =
-		(const df_explore_column*)df_array_at(&columns, (size_t)df_explore_column_of(8, 26));
+	const df_explore_column* birthday = (const df_explore_column*)df_array_at(&columns,
+	                                                                          (size_t)df_explore_column_of(8, 26));
 	df_expect_u32_eq(t, 8u, birthday->years, "explore calendar: the birthday in eight years", __FILE__, __LINE__);
 	df_expect_u32_eq(t, 10u, birthday->possible, "explore calendar: of the ten shown", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, df_explore_column_comes_back(birthday), "explore calendar: comes back", __FILE__,
@@ -1739,22 +1735,23 @@ static void should_count_explore_calendar_dates_as_their_searches_list(dd_test* 
 	df_expect_u32_eq(t, 9u, birthday->items,
 	                 "explore calendar: and its column lists it in every year, the folded one too", __FILE__, __LINE__);
 
-	const df_explore_column* leap_day =
-		(const df_explore_column*)df_array_at(&columns, (size_t)df_explore_column_of(2, 29));
+	const df_explore_column* leap_day = (const df_explore_column*)df_array_at(&columns,
+	                                                                          (size_t)df_explore_column_of(2, 29));
 	df_expect_u32_eq(t, 3u, leap_day->possible, "explore calendar: 29 February is counted in leap years alone",
 	                 __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, df_explore_column_comes_back(leap_day),
 	                  "explore calendar: so it comes back in every one", __FILE__, __LINE__);
 
-	const df_explore_column* christmas_eve =
-		(const df_explore_column*)df_array_at(&columns, (size_t)df_explore_column_of(12, 24));
+	const df_explore_column* christmas_eve = (const df_explore_column*)df_array_at(&columns,
+	                                                                               (size_t)df_explore_column_of(12,
+	                                                                                                            24));
 	df_expect_u32_eq(t, 9u, christmas_eve->possible,
 	                 "explore calendar: a date still to come this year is not counted against it", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, df_explore_column_comes_back(christmas_eve),
 	                  "explore calendar: so seven of nine comes back", __FILE__, __LINE__);
 
-	const df_explore_column* new_year =
-		(const df_explore_column*)df_array_at(&columns, (size_t)df_explore_column_of(1, 1));
+	const df_explore_column* new_year = (const df_explore_column*)df_array_at(&columns,
+	                                                                          (size_t)df_explore_column_of(1, 1));
 	df_expect_u32_eq(t, 2u, new_year->years, "explore calendar: New Year in two years", __FILE__, __LINE__);
 	df_expect_bool_eq(t, false, df_explore_column_comes_back(new_year), "explore calendar: does not come back",
 	                  __FILE__, __LINE__);
@@ -1789,7 +1786,7 @@ static void should_count_explore_calendar_dates_as_their_searches_list(dd_test* 
 	const explore_test_item* first_item = (const explore_test_item*)df_array_at(&items, 0);
 	df_expect_bool_eq(t, true,
 	                  dd_string_eq(df_explore_model_day_picture(model, df_explore_day(2016, 8, 26)).path,
-	                                  first_item->path),
+	                               first_item->path),
 	                  "explore calendar: a day is pictured by what was taken on it", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, df_explore_model_day_picture(model, df_explore_day(2016, 8, 27)).path.len == 0,
 	                  "explore calendar: an empty day has no picture", __FILE__, __LINE__);
@@ -1842,12 +1839,11 @@ static void should_count_a_persons_years_from_their_confirmed_and_named_items(dd
 
 	/* Anna, named in her files with Jan on three days at home, and with Eva - and twice, by two regions - on six days
 	   of the family's week in Croatia. */
-	const uint32_t home_days[3] = {df_explore_day(2024, 3, 1), df_explore_day(2024, 9, 9),
-	                               df_explore_day(2025, 2, 2)};
+	const uint32_t home_days[3] = {df_explore_day(2024, 3, 1), df_explore_day(2024, 9, 9), df_explore_day(2025, 2, 2)};
 	for (size_t i = 0; i < 3; ++i)
 	{
-		explore_test_item* it =
-			add_explore_item(&items, "jpg", home_days[i], "Australia", "New South Wales", df_gps_empty());
+		explore_test_item* it = add_explore_item(&items, "jpg", home_days[i], "Australia", "New South Wales",
+		                                         df_gps_empty());
 		if (it != NULL)
 		{
 			it->file.metadata.people = df_intern(df_cs("Anna;Jan"));
@@ -1877,8 +1873,8 @@ static void should_count_a_persons_years_from_their_confirmed_and_named_items(dd
 
 	/* Face search: a video whose face is confirmed as her, and pictures it only suggests her in, four of them in a year
 	   before anything names her. */
-	explore_test_item* conf_item =
-		add_explore_item(&items, "mp4", df_explore_day(2024, 12, 24), "Australia", "New South Wales", df_gps_empty());
+	explore_test_item* conf_item = add_explore_item(&items, "mp4", df_explore_day(2024, 12, 24), "Australia",
+	                                                "New South Wales", df_gps_empty());
 	const dd_string confirmed = conf_item != NULL ? conf_item->path : df_string_empty();
 
 	const uint32_t sug_days[5] = {df_explore_day(2022, 6, 1), df_explore_day(2022, 6, 2), df_explore_day(2022, 8, 3),
@@ -1886,8 +1882,8 @@ static void should_count_a_persons_years_from_their_confirmed_and_named_items(dd
 	dd_string suggested[5];
 	for (size_t i = 0; i < 5; ++i)
 	{
-		explore_test_item* si =
-			add_explore_item(&items, "jpg", sug_days[i], "Australia", "New South Wales", df_gps_empty());
+		explore_test_item* si = add_explore_item(&items, "jpg", sug_days[i], "Australia", "New South Wales",
+		                                         df_gps_empty());
 		suggested[i] = si != NULL ? si->path : df_string_empty();
 	}
 
@@ -1960,8 +1956,8 @@ static void should_count_a_persons_years_from_their_confirmed_and_named_items(dd
 	}
 
 	df_expect_u32_eq(t, 10u, df_explore_counts_total(&model->total),
-	                 "person's years: her items are those a file or a confirmed face names her in, each once",
-	                 __FILE__, __LINE__);
+	                 "person's years: her items are those a file or a confirmed face names her in, each once", __FILE__,
+	                 __LINE__);
 	df_expect_u32_eq(t, count_listed_explore(&items, &fixture_scratch->their_search),
 	                 df_explore_counts_total(&model->total), "person's years: which her search lists", __FILE__,
 	                 __LINE__);
@@ -1972,8 +1968,8 @@ static void should_count_a_persons_years_from_their_confirmed_and_named_items(dd
 	                     df_explore_counts_total(&model->total),
 	                 model->suggested, "person's years: as her search with suggestions lists them besides", __FILE__,
 	                 __LINE__);
-	df_expect_i32_eq(t, 2022, model->first_year,
-	                 "person's years: her years start with the first she is suggested in", __FILE__, __LINE__);
+	df_expect_i32_eq(t, 2022, model->first_year, "person's years: her years start with the first she is suggested in",
+	                 __FILE__, __LINE__);
 
 	const df_explore_year* year_2022 = NULL;
 	for (size_t i = 0; i < model->years.count; ++i)
@@ -1992,8 +1988,8 @@ static void should_count_a_persons_years_from_their_confirmed_and_named_items(dd
 		}
 		const uint32_t sug_in = count_listed_explore(&items, &fixture_scratch->with_suggested) -
 		                        count_listed_explore(&items, &fixture_scratch->scoped_ys);
-		df_expect_u32_eq(t, sug_in, year->suggested,
-		                 "person's years: and year what face search only suggests her in", __FILE__, __LINE__);
+		df_expect_u32_eq(t, sug_in, year->suggested, "person's years: and year what face search only suggests her in",
+		                 __FILE__, __LINE__);
 
 		if (year->year == 2022)
 		{
@@ -2026,8 +2022,8 @@ static void should_count_a_persons_years_from_their_confirmed_and_named_items(dd
 	}
 
 	/* The collection's trip she was on, counting her items on it, and not the one she was not on. */
-	if (df_expect_size_eq(t, 1u, model->trips.count,
-	                      "person's years: the trip she was on, not the one she was not", __FILE__, __LINE__))
+	if (df_expect_size_eq(t, 1u, model->trips.count, "person's years: the trip she was on, not the one she was not",
+	                      __FILE__, __LINE__))
 	{
 		const df_explore_trip* croatia = (const df_explore_trip*)df_array_at(&model->trips, 0);
 		df_expect_text_ieq(t, df_cs("Croatia"), df_cs(croatia->place.name),
@@ -2068,7 +2064,8 @@ static void should_count_a_persons_years_from_their_confirmed_and_named_items(dd
 			terms_equal = df_search_term_eq(&fixture_scratch->reparsed.terms[ti],
 			                                &fixture_scratch->year_search.terms[ti]);
 		}
-		df_expect_bool_eq(t, true, terms_equal, "person's years: which reads back as it is written", __FILE__, __LINE__);
+		df_expect_bool_eq(t, true, terms_equal, "person's years: which reads back as it is written", __FILE__,
+		                  __LINE__);
 		df_expect_text_ieq(t, df_cs("Anna"), df_explore_person_of(&fixture_scratch->year_search),
 		                   "person's years: and names her", __FILE__, __LINE__);
 		fixture_scratch->unscoped = df_explore_scoped_search(df_string_empty(), &fixture_scratch->ys2025);
@@ -2113,10 +2110,10 @@ static void should_rank_the_people_most_often_with_a_person(dd_test* t)
 
 		df_expect_text_ieq(t, df_cs("Eva"), c0->name, "person's companions: the most often with her first", __FILE__,
 		                   __LINE__);
-		df_expect_u32_eq(t, 3u, c0->items,
-		                 "person's companions: an item once however many of its faces name them", __FILE__, __LINE__);
-		df_expect_size_eq(t, 2u, c0->days.count, "person's companions: on the days of those items, each once",
-		                  __FILE__, __LINE__);
+		df_expect_u32_eq(t, 3u, c0->items, "person's companions: an item once however many of its faces name them",
+		                 __FILE__, __LINE__);
+		df_expect_size_eq(t, 2u, c0->days.count, "person's companions: on the days of those items, each once", __FILE__,
+		                  __LINE__);
 		df_expect_text_ieq(t, df_cs("Jan"), c1->name, "person's companions: of two as often, by name", __FILE__,
 		                   __LINE__);
 		df_expect_text_ieq(t, df_cs("Zoe"), c2->name, "person's companions: then the next", __FILE__, __LINE__);
@@ -2193,6 +2190,26 @@ static void should_cluster_explore_places_by_scale(dd_test* t)
 	df_expect_size_eq(t, 10u, model->located.count, "explore clusters: every located item is placed", __FILE__,
 	                  __LINE__);
 
+	/* A refused cell, index or output allocation must never publish a partial map. */
+	const uint64_t live = t->tally.live_count;
+	for (uint64_t i = 1; i <= 32; ++i)
+	{
+		df_explore_clusters result;
+		df_explore_clusters_init(&result);
+		const uint64_t refused = t->tally.refused;
+		dd_tally_refuse_nth(&t->tally, i);
+		const dd_status status = df_cluster_explore_model(model, df_explore_cluster_level(300.0), &result);
+		dd_tally_refuse_nth(&t->tally, 0);
+		df_explore_clusters_free(&result);
+		DD_EXPECT_EQ_U64(t, live, t->tally.live_count);
+		if (t->tally.refused == refused)
+		{
+			DD_EXPECT_OK(t, status);
+			break;
+		}
+		DD_EXPECT(t, status == DD_NO_MEMORY);
+	}
+
 	df_explore_clusters far;
 	df_explore_clusters near;
 	df_explore_clusters_init(&far);
@@ -2202,8 +2219,8 @@ static void should_cluster_explore_places_by_scale(dd_test* t)
 
 	df_expect_bool_eq(t, true, near.level > far.level, "explore clusters: zooming in asks for finer cells", __FILE__,
 	                  __LINE__);
-	df_expect_size_eq(t, 2u, far.clusters.count,
-	                  "explore clusters: seen whole, Sydney and Wollongong are one place", __FILE__, __LINE__);
+	df_expect_size_eq(t, 2u, far.clusters.count, "explore clusters: seen whole, Sydney and Wollongong are one place",
+	                  __FILE__, __LINE__);
 	df_expect_size_eq(t, 3u, near.clusters.count, "explore clusters: zoomed in, they part", __FILE__, __LINE__);
 
 	const df_explore_clusters* both[2] = {&far, &near};
@@ -2262,8 +2279,8 @@ static void should_build_aggregate_location_matrix(dd_test* t)
 	(void)df_location_matrix_add(&matrix, df_cs("c:\\reykjavik.jpg"), excluded_by_bounds, true, 5);
 	(void)df_location_matrix_finalize(&matrix);
 
-	df_expect_size_eq(t, 2u, matrix.cells.count, "location matrix: only occupied in-bounds cells are stored",
-	                  __FILE__, __LINE__);
+	df_expect_size_eq(t, 2u, matrix.cells.count, "location matrix: only occupied in-bounds cells are stored", __FILE__,
+	                  __LINE__);
 
 	const ld_point target_cell = df_location_matrix_params_cell(&matrix.params, prague1);
 	const df_location_matrix_cell* prague = NULL;
@@ -2281,12 +2298,12 @@ static void should_build_aggregate_location_matrix(dd_test* t)
 		df_expect_u32_eq(t, 2u, prague->count, "location matrix: cell retains the item count", __FILE__, __LINE__);
 		df_expect_text_ieq(t, df_cs("b.jpg"), sys_path_file_name(prague->representative_path),
 		                   "location matrix: high-rated media is representative", __FILE__, __LINE__);
-		df_expect_f64_eq(t, 50.07555, prague->centroid.latitude,
-		                 "location matrix: cell coordinate is the centroid", __FILE__, __LINE__);
+		df_expect_f64_eq(t, 50.07555, prague->centroid.latitude, "location matrix: cell coordinate is the centroid",
+		                 __FILE__, __LINE__);
 		df_expect_f64_eq(t, 50.0755, prague->min_latitude, "location matrix: cell retains minimum latitude", __FILE__,
 		                 __LINE__);
-		df_expect_f64_eq(t, 14.4379, prague->max_longitude, "location matrix: cell retains maximum longitude",
-		                 __FILE__, __LINE__);
+		df_expect_f64_eq(t, 14.4379, prague->max_longitude, "location matrix: cell retains maximum longitude", __FILE__,
+		                 __LINE__);
 	}
 	df_location_matrix_free(&matrix);
 
@@ -2311,8 +2328,8 @@ static void should_build_aggregate_location_matrix(dd_test* t)
 	sidebar_params.area_cell_span = 4;
 	const ld_point heat_cell = df_location_heat_map_calc_loc(prague1);
 	const ld_point sidebar_cell = df_location_matrix_params_cell(&sidebar_params, prague1);
-	df_expect_i32_eq(t, heat_cell.x / 4 * 4, sidebar_cell.x,
-	                 "location matrix: fixed projection aligns horizontally", __FILE__, __LINE__);
+	df_expect_i32_eq(t, heat_cell.x / 4 * 4, sidebar_cell.x, "location matrix: fixed projection aligns horizontally",
+	                 __FILE__, __LINE__);
 	df_expect_i32_eq(t, heat_cell.y / 4 * 4, sidebar_cell.y, "location matrix: fixed projection aligns vertically",
 	                 __FILE__, __LINE__);
 }
@@ -2439,10 +2456,11 @@ static void should_find_location(dd_test* t)
 	                   "largest population center inside photo bounds", __FILE__, __LINE__);
 
 	const df_gps boulder_city_coord = df_gps_make(35.9786, -114.8325);
-	df_expect_text_ieq(
-		t, df_cs("Boulder City"),
-		df_location_cache_find_closest(locations, boulder_city_coord.latitude, boulder_city_coord.longitude, NULL).place,
-		"Boulder City reverse geocode", __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_cs("Boulder City"),
+	                   df_location_cache_find_closest(locations, boulder_city_coord.latitude,
+	                                                  boulder_city_coord.longitude, NULL)
+	                       .place,
+	                   "Boulder City reverse geocode", __FILE__, __LINE__);
 
 	df_index_file boulder_city_file;
 	memset(&boulder_city_file, 0, sizeof boulder_city_file);
@@ -2537,10 +2555,10 @@ static void should_find_location(dd_test* t)
 	const df_location munich_es = df_location_cache_find_by_id(locations, 2867714);
 	df_expect_text_ieq(t, df_cs("M\xC3\xBAnich"), munich_es.place, "Spanish place", __FILE__, __LINE__);
 	df_expect_text_ieq(t, df_cs("Alemania"), munich_es.country, "Spanish country", __FILE__, __LINE__);
-	df_expect_bool_eq(
-		t, true,
-		auto_complete_has_place_country(locations, "bi", 4, default_location, "Birmingham", "Reino Unido", NULL),
-		"a second localized display language still completes local short prefixes", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true,
+	                  auto_complete_has_place_country(locations, "bi", 4, default_location, "Birmingham", "Reino Unido",
+	                                                  NULL),
+	                  "a second localized display language still completes local short prefixes", __FILE__, __LINE__);
 
 	df_location_cache_set_display_language(locations, df_cs("zh"));
 	const df_location munich_zh = df_location_cache_find_by_id(locations, 2867714);
@@ -2638,7 +2656,8 @@ static void should_reload_location_index(dd_test* t)
 	                   "id lookup survives a reload", __FILE__, __LINE__);
 	df_expect_text_ieq(t, df_cs("London"), df_location_cache_find_largest(locations, 51.3, -0.5, 51.7, 0.3).place,
 	                   "bounds lookup survives a reload", __FILE__, __LINE__);
-	df_expect_text_ieq(t, df_cs("Boulder City"), df_location_cache_find_closest(locations, 35.9786, -114.8325, NULL).place,
+	df_expect_text_ieq(t, df_cs("Boulder City"),
+	                   df_location_cache_find_closest(locations, 35.9786, -114.8325, NULL).place,
 	                   "reverse geocode survives a reload", __FILE__, __LINE__);
 
 	df_array after;
@@ -2681,8 +2700,9 @@ static void should_find_closest_location(dd_test* t)
 	df_expect_text_ieq(t, df_cs("Eastern Parkway"),
 	                   df_location_cache_find_closest(locations, 40.664167, -73.938611, NULL).place, "City", __FILE__,
 	                   __LINE__);
-	df_expect_text_ieq(t, df_cs("Beijing"), df_location_cache_find_closest(locations, 39.913889, 116.391667, NULL).place,
-	                   "City", __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_cs("Beijing"),
+	                   df_location_cache_find_closest(locations, 39.913889, 116.391667, NULL).place, "City", __FILE__,
+	                   __LINE__);
 }
 
 static void should_offset_localized_name(dd_test* t)
@@ -2747,8 +2767,8 @@ static void should_read_place_qualification_level(dd_test* t)
 
 	df_location extent = df_location_empty();
 	extent.flags = DF_LOCATION_FLAG_EXTENT;
-	df_expect_i32_eq(t, 0, (int32_t)df_location_qualification_of(&extent),
-	                 "the extent bit does not disturb the level", __FILE__, __LINE__);
+	df_expect_i32_eq(t, 0, (int32_t)df_location_qualification_of(&extent), "the extent bit does not disturb the level",
+	                 __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, df_location_is_extent(&extent), "the extent bit is readable", __FILE__, __LINE__);
 }
 
@@ -2778,9 +2798,8 @@ static void should_compose_qualified_place_name(dd_test* t)
 	                   "level 1 is name and country", __FILE__, __LINE__);
 	df_expect_text_ieq(t, df_cs("United Kingdom"), lon.country, "the country is the short common form", __FILE__,
 	                   __LINE__);
-	df_expect_text_ieq(t, df_cs("Reno, Nevada, United States"),
-	                   df_qualified_name(&reno, dd_slice_of(buf, sizeof buf)), "level 2 is name, region and country",
-	                   __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_cs("Reno, Nevada, United States"), df_qualified_name(&reno, dd_slice_of(buf, sizeof buf)),
+	                   "level 2 is name, region and country", __FILE__, __LINE__);
 
 	/* A repeated part is dropped and the level is treated as satisfied. */
 	df_location city_state = df_location_empty();
@@ -2826,8 +2845,8 @@ static void should_bound_place_attribution(dd_test* t)
 	                 __LINE__);
 	df_expect_f64_eq(t, 10.0, df_location_attribution_radius_km(0.0), "an unknown population reaches 10km", __FILE__,
 	                 __LINE__);
-	df_expect_f64_eq(t, 300.0, DF_LOCATION_MAX_ATTRIBUTION_KM, "no place ever reaches beyond three max radii",
-	                 __FILE__, __LINE__);
+	df_expect_f64_eq(t, 300.0, DF_LOCATION_MAX_ATTRIBUTION_KM, "no place ever reaches beyond three max radii", __FILE__,
+	                 __LINE__);
 
 	df_location_cache* locations = df_test_locations();
 	uint8_t buf[DF_LINE_CAP];
@@ -2843,8 +2862,9 @@ static void should_bound_place_attribution(dd_test* t)
 	                 "a Singapore photo is At its nearest feature", __FILE__, __LINE__);
 	df_expect_text_ieq(t, df_cs("Marina Bay"), singapore.place.place, "item attribution keeps the nearest feature",
 	                   __FILE__, __LINE__);
-	const df_location largest_sg = df_location_cache_find_largest_attributed(
-		locations, 1.291985, 103.866511, df_location_attribution_radius_km(1000000.0));
+	const df_location largest_sg = df_location_cache_find_largest_attributed(locations, 1.291985, 103.866511,
+	                                                                         df_location_attribution_radius_km(
+																				 1000000.0));
 	df_expect_text_ieq(t, df_cs("Singapore"), df_qualified_name(&largest_sg, dd_slice_of(buf, sizeof buf)),
 	                   "a map cluster prefers the recognizable city", __FILE__, __LINE__);
 
@@ -2869,8 +2889,8 @@ static void should_bound_place_attribution(dd_test* t)
 	const df_located_place iceland = df_location_cache_find_attributed(locations, 64.85, -18.6, NULL);
 	df_expect_i32_eq(t, (int32_t)DF_LOCATION_ATTR_REMOTE, (int32_t)iceland.attribution,
 	                 "96km from a 19k town is Remote", __FILE__, __LINE__);
-	df_expect_text_ieq(t, df_cs("Iceland"), iceland.place.country, "Remote still names a country when it can",
-	                   __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_cs("Iceland"), iceland.place.country, "Remote still names a country when it can", __FILE__,
+	                   __LINE__);
 
 	/* Issue #119: the out-param country stays canonical because it doubles as a search term. */
 	df_location_cache_set_display_language(locations, df_cs("de"));
@@ -2894,7 +2914,8 @@ static void should_bound_place_attribution(dd_test* t)
 	/* An item with no coordinates is not located at all. */
 	const df_gps empty_gps = df_gps_empty();
 	df_expect_i32_eq(t, (int32_t)DF_LOCATION_ATTR_NONE,
-	                 (int32_t)df_location_cache_find_attributed(locations, empty_gps.latitude, empty_gps.longitude, NULL)
+	                 (int32_t)df_location_cache_find_attributed(locations, empty_gps.latitude, empty_gps.longitude,
+	                                                            NULL)
 	                     .attribution,
 	                 "no coordinate is not located", __FILE__, __LINE__);
 }
@@ -3002,8 +3023,8 @@ static void should_describe_bearing(dd_test* t)
 	                  "a Near item carries a bearing", __FILE__, __LINE__);
 
 	const df_located_place london = df_location_cache_find_attributed(locations, 51.5142, -0.0985, NULL);
-	df_expect_text_ieq(t, df_cs("Bread Street"), london.nearest.place, "At records the nearest place as well",
-	                   __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_cs("Bread Street"), london.nearest.place, "At records the nearest place as well", __FILE__,
+	                   __LINE__);
 	df_expect_text_ieq(t, df_string_empty(), df_bearing_descriptor(&london, dd_slice_of(buf, sizeof buf)),
 	                   "an item At its place carries no bearing", __FILE__, __LINE__);
 }
@@ -3213,10 +3234,10 @@ static void should_step_search_distance(dd_test* t)
 	                 __LINE__);
 	df_expect_i32_eq(t, 3, df_location_nearest_distance_detent(1.0), "an exact detent is itself", __FILE__, __LINE__);
 	df_expect_i32_eq(t, 4, df_location_nearest_distance_detent(2.0), "an exact detent is itself", __FILE__, __LINE__);
-	df_expect_i32_eq(t, 3, df_location_nearest_distance_detent(1.4), "1.4 km is nearer 1 km on a ratio scale",
-	                 __FILE__, __LINE__);
-	df_expect_i32_eq(t, 4, df_location_nearest_distance_detent(1.5), "1.5 km is nearer 2 km on a ratio scale",
-	                 __FILE__, __LINE__);
+	df_expect_i32_eq(t, 3, df_location_nearest_distance_detent(1.4), "1.4 km is nearer 1 km on a ratio scale", __FILE__,
+	                 __LINE__);
+	df_expect_i32_eq(t, 4, df_location_nearest_distance_detent(1.5), "1.5 km is nearer 2 km on a ratio scale", __FILE__,
+	                 __LINE__);
 	df_expect_i32_eq(t, 4, df_location_nearest_distance_detent(3.0), "3 km is nearer 2 km than 5 km", __FILE__,
 	                 __LINE__);
 	df_expect_i32_eq(t, 5, df_location_nearest_distance_detent(3.5), "3.5 km is nearer 5 km", __FILE__, __LINE__);
@@ -3290,10 +3311,10 @@ static void should_read_only_signed_numbers_as_a_coordinate(dd_test* t)
 	df_expect_bool_eq(t, true, iso.success, "ISO 6709 with an altitude", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, fabs(iso.x - 47.6062) < 1e-9 && fabs(iso.y + 122.3321) < 1e-9, "its position", __FILE__,
 	                  __LINE__);
-	df_expect_bool_eq(t, true, df_split_location(df_cs("+37.3317-122.0306/")).success, "ISO 6709 without one",
+	df_expect_bool_eq(t, true, df_split_location(df_cs("+37.3317-122.0306/")).success, "ISO 6709 without one", __FILE__,
+	                  __LINE__);
+	df_expect_bool_eq(t, true, df_split_location(df_cs("-30.515+151.66+5")).success, "a coordinate typed into a search",
 	                  __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, df_split_location(df_cs("-30.515+151.66+5")).success,
-	                  "a coordinate typed into a search", __FILE__, __LINE__);
 	df_expect_bool_eq(t, false, df_split_location(df_cs("Stratford-upon-Avon")).success, "a place with two hyphens",
 	                  __FILE__, __LINE__);
 	df_expect_bool_eq(t, false, df_split_location(df_cs("Aix-en-Provence, France")).success, "named with its country",
@@ -3351,8 +3372,8 @@ static void should_resolve_location_vocabulary(dd_test* t)
 	                  "a region does not match at place level", __FILE__, __LINE__);
 	df_expect_bool_eq(t, false, query_matches_file("place:\"United States\"", locations, &gps_only),
 	                  "a country does not match at place level", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, query_matches_file("loc:Nevada", locations, &gps_only),
-	                  "loc matches at any level", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, query_matches_file("loc:Nevada", locations, &gps_only), "loc matches at any level",
+	                  __FILE__, __LINE__);
 
 	/* Stored text is authoritative and needs no coordinates. */
 	df_expect_bool_eq(t, true, query_matches_file("place:\"Boulder City\"", locations, &text_only),
@@ -3384,8 +3405,8 @@ static void should_resolve_location_vocabulary(dd_test* t)
 	                   "the term the address bar commits for a London completion", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, query_matches_file("loc:\"London, United Kingdom\"", locations, &london),
 	                  "a name qualified to its country matches an item qualified to its region", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, query_matches_file("loc:London", locations, &london),
-	                  "the bare name still matches", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, query_matches_file("loc:London", locations, &london), "the bare name still matches",
+	                  __FILE__, __LINE__);
 	df_expect_bool_eq(t, false, query_matches_file("loc:\"London, Ontario\"", locations, &london),
 	                  "and the other London still does not", __FILE__, __LINE__);
 	df_expect_bool_eq(t, false, query_matches_file("loc:\"Reno, United States\"", locations, &london),
@@ -3398,8 +3419,8 @@ static void should_resolve_location_vocabulary(dd_test* t)
 	windsor.metadata = df_item_metadata_empty();
 	windsor.metadata.coordinate = df_gps_make(51.483, -0.6);
 
-	df_expect_bool_eq(t, true, query_matches_file("loc:Windsor", locations, &windsor),
-	                  "the town answers for itself", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, query_matches_file("loc:Windsor", locations, &windsor), "the town answers for itself",
+	                  __FILE__, __LINE__);
 	df_expect_bool_eq(t, false, query_matches_file("loc:\"London, United Kingdom\"", locations, &windsor),
 	                  "35 km away is not in London", __FILE__, __LINE__);
 }
@@ -3476,8 +3497,8 @@ static void should_complete_locations_as_search_terms(dd_test* t)
 	{
 		const df_auto_complete_word* w0 = (const df_auto_complete_word*)df_array_at(&states, 0);
 		const dd_string text = df_cs(w0->text);
-		df_expect_bool_eq(t, true, starts_with_ci(text, df_cs("state:")), "state scope keeps its prefix",
-		                  __FILE__, __LINE__);
+		df_expect_bool_eq(t, true, starts_with_ci(text, df_cs("state:")), "state scope keeps its prefix", __FILE__,
+		                  __LINE__);
 	}
 	df_array_free(&states);
 
@@ -3595,8 +3616,8 @@ static void should_match_location_radius_and_presence(dd_test* t)
 	                   "a bare name resolves to its canonical record (country)", __FILE__, __LINE__);
 
 	const df_location reno_nv = df_location_cache_find_by_name(locations, df_cs("Reno, Nevada"));
-	df_expect_text_ieq(t, df_cs("Reno"), reno_nv.place, "a region qualifier selects the same record (place)",
-	                   __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_cs("Reno"), reno_nv.place, "a region qualifier selects the same record (place)", __FILE__,
+	                   __LINE__);
 	df_expect_text_ieq(t, df_cs("United States"), reno_nv.country,
 	                   "a region qualifier selects the same record (country)", __FILE__, __LINE__);
 
@@ -3874,8 +3895,7 @@ static void should_open_a_map_area_as_a_place_and_radius(dd_test* t)
 	wide.max_longitude = 10.0;
 
 	const double wide_furthest = df_gps_distance_km(wide.place_position, df_gps_make(10.0, 10.0));
-	df_expect_bool_eq(t, true,
-	                  wide_furthest > df_location_distance_at_detent(DF_LOCATION_DISTANCE_DETENT_COUNT - 1),
+	df_expect_bool_eq(t, true, wide_furthest > df_location_distance_at_detent(DF_LOCATION_DISTANCE_DETENT_COUNT - 1),
 	                  "the fixture is wider than the ladder", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, df_map_location_area_search_radius_km(&wide) >= wide_furthest,
 	                  "a radius past the widest detent still covers the area", __FILE__, __LINE__);
@@ -3888,8 +3908,8 @@ static void should_open_a_map_area_as_a_place_and_radius(dd_test* t)
 	if (df_expect_bool_eq(t, true, term != NULL, "the map produces a place term the slider can drive", __FILE__,
 	                      __LINE__))
 	{
-		df_expect_text_ieq(t, df_cs("London, United Kingdom"), term->text,
-		                   "qualified, so the right London is searched", __FILE__, __LINE__);
+		df_expect_text_ieq(t, df_cs("London, United Kingdom"), term->text, "qualified, so the right London is searched",
+		                   __FILE__, __LINE__);
 		df_expect_f64_eq(t, km, term->float_val, "carrying the area's radius", __FILE__, __LINE__);
 	}
 	df_expect_f64_eq(t, 25.0, km, "these bounds round up to the 25 km detent", __FILE__, __LINE__);
@@ -3919,10 +3939,10 @@ static void should_contain_map_location_cells(dd_test* t)
 	area.cell = (ld_point){16, 24};
 	area.cell_span = 4;
 
-	df_expect_bool_eq(t, true, df_map_location_area_contains(&area, (ld_point){16, 24}),
-	                  "top-left cell is inside", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, df_map_location_area_contains(&area, (ld_point){19, 27}),
-	                  "bottom-right cell is inside", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, df_map_location_area_contains(&area, (ld_point){16, 24}), "top-left cell is inside",
+	                  __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, df_map_location_area_contains(&area, (ld_point){19, 27}), "bottom-right cell is inside",
+	                  __FILE__, __LINE__);
 	df_expect_bool_eq(t, false, df_map_location_area_contains(&area, (ld_point){20, 24}),
 	                  "cell past right edge is outside", __FILE__, __LINE__);
 	df_expect_bool_eq(t, false, df_map_location_area_contains(&area, (ld_point){16, 28}),
@@ -4008,8 +4028,8 @@ static void should_resolve_named_map_area_on_demand(dd_test* t)
 	const bool found = df_index_histograms_find_map_location(histograms, df_cs("Munich"), locations, munich, &area);
 	if (df_expect_bool_eq(t, true, found, "name-only area is reconstructed from histogram", __FILE__, __LINE__))
 	{
-		df_expect_text_ieq(t, df_cs("Munich"), df_cs(area.name),
-		                   "reconstructed area keeps its population-center name", __FILE__, __LINE__);
+		df_expect_text_ieq(t, df_cs("Munich"), df_cs(area.name), "reconstructed area keeps its population-center name",
+		                   __FILE__, __LINE__);
 		df_expect_i32_eq(t, 1, area.cell_span, "on-demand resolution selects the finest matching bucket", __FILE__,
 		                 __LINE__);
 		df_expect_bool_eq(t, true, df_map_location_area_contains(&area, cell),
@@ -4166,7 +4186,8 @@ static void assert_place_chips_match_direct_predicates(dd_test* t, const df_visi
 	for (size_t i = 0; i < timeline->places.count; ++i)
 	{
 		const df_visit_place_tally* place = (const df_visit_place_tally*)df_array_at(&timeline->places, i);
-		df_expect_u32_eq(t, place->count, count_matching_place_chip_direct(request, place), context, __FILE__, __LINE__);
+		df_expect_u32_eq(t, place->count, count_matching_place_chip_direct(request, place), context, __FILE__,
+		                 __LINE__);
 	}
 }
 
@@ -4273,8 +4294,8 @@ static void should_centre_a_visit_across_the_antimeridian(dd_test* t)
 		                  "the centre stays on the meridian the samples straddle", __FILE__, __LINE__);
 		df_expect_bool_eq(t, true, fabs(n0->centre.latitude + 16.9) < 0.5, "and keeps the latitude it was given",
 		                  __FILE__, __LINE__);
-		df_expect_bool_eq(t, true, n0->radius_km < 100.0, "the covering radius is local, not half the planet",
-		                  __FILE__, __LINE__);
+		df_expect_bool_eq(t, true, n0->radius_km < 100.0, "the covering radius is local, not half the planet", __FILE__,
+		                  __LINE__);
 	}
 
 	df_visit_timeline_release(timeline);
@@ -4558,8 +4579,8 @@ static void should_drop_unbounded_partial_place_breakdowns(dd_test* t)
 		const df_visit_timeline* timeline = df_compute_visits(&request, &locations);
 		if (timeline != NULL)
 		{
-			assert_place_chips_match_direct_predicates(t, &request, timeline,
-			                                           "permuted partial place identities: chip predicate returns its count");
+			assert_place_chips_match_direct_predicates(
+				t, &request, timeline, "permuted partial place identities: chip predicate returns its count");
 			df_visit_timeline_release(timeline);
 		}
 		df_visit_request_free(&request);
@@ -4592,8 +4613,8 @@ static void should_keep_the_largest_partial_place_candidate(dd_test* t)
 	}
 
 	const df_visit_timeline* timeline = df_compute_visits(&request, &locations);
-	if (df_expect_bool_eq(t, true, timeline != NULL && timeline->places.count > 0,
-	                      "the row keeps a visible place chip", __FILE__, __LINE__))
+	if (df_expect_bool_eq(t, true, timeline != NULL && timeline->places.count > 0, "the row keeps a visible place chip",
+	                      __FILE__, __LINE__))
 	{
 		assert_place_chips_match_direct_predicates(t, &request, timeline, "largest partial place candidate");
 		const df_visit_place_tally* p0 = (const df_visit_place_tally*)df_array_at(&timeline->places, 0);
@@ -4635,10 +4656,9 @@ static void should_keep_random_place_breakdown_predicates_authoritative(dd_test*
 				mask |= 4u;
 			}
 
-			push_visit_sample(&request,
-			                  text_place_sample(i + 1, (mask & 1u) != 0 ? places[place_index] : "",
-			                                    (mask & 2u) != 0 ? states[place_index] : "",
-			                                    (mask & 4u) != 0 ? countries[country_index] : ""));
+			push_visit_sample(&request, text_place_sample(i + 1, (mask & 1u) != 0 ? places[place_index] : "",
+			                                              (mask & 2u) != 0 ? states[place_index] : "",
+			                                              (mask & 4u) != 0 ? countries[country_index] : ""));
 		}
 
 		const df_visit_timeline* timeline = df_compute_visits(&request, &locations);
@@ -4718,8 +4738,8 @@ static void should_cancel_place_breakdown_derivation(dd_test* t)
 	const df_visit_timeline* timeline = df_compute_visits(&request, &locations);
 	if (df_expect_bool_eq(t, true, timeline != NULL, "timeline returned", __FILE__, __LINE__))
 	{
-		df_expect_u32_eq(t, 0u, timeline->located_count,
-		                 "cancelled visit derivation stops before tallying places", __FILE__, __LINE__);
+		df_expect_u32_eq(t, 0u, timeline->located_count, "cancelled visit derivation stops before tallying places",
+		                 __FILE__, __LINE__);
 		df_expect_size_eq(t, 0u, timeline->places.count, "cancelled visit derivation publishes no chips", __FILE__,
 		                  __LINE__);
 		df_visit_timeline_release(timeline);
@@ -4832,10 +4852,10 @@ static void should_tell_two_place_chips_apart(dd_test* t)
 		const df_visit_place_tally* p2 = (const df_visit_place_tally*)df_array_at(&timeline->places, 2);
 		df_expect_text_ieq(t, df_cs("Singapore"), df_cs(p0->name), "one chip for one place", __FILE__, __LINE__);
 		df_expect_u32_eq(t, 15u, p0->count, "the vaguest chip absorbs what its query returns", __FILE__, __LINE__);
-		df_expect_text_ieq(t, df_cs("London, United Kingdom"), df_cs(p1->name), "a shared name is qualified",
+		df_expect_text_ieq(t, df_cs("London, United Kingdom"), df_cs(p1->name), "a shared name is qualified", __FILE__,
+		                   __LINE__);
+		df_expect_text_ieq(t, df_cs("London, Canada"), df_cs(p2->name), "and so is the place it collided with",
 		                   __FILE__, __LINE__);
-		df_expect_text_ieq(t, df_cs("London, Canada"), df_cs(p2->name),
-		                   "and so is the place it collided with", __FILE__, __LINE__);
 		df_expect_u32_eq(t, 8u, p1->count, "the larger London", __FILE__, __LINE__);
 		df_expect_u32_eq(t, 3u, p2->count, "the smaller London", __FILE__, __LINE__);
 	}
@@ -4977,8 +4997,8 @@ static void should_run_the_search_a_timeline_node_promises(dd_test* t)
 	const dd_string rem_fmt = df_search_format_terms(&fixture_scratch->rem_s,
 	                                                 dd_slice_of(fixture_scratch->fmt_buf,
 	                                                             sizeof fixture_scratch->fmt_buf));
-	df_expect_bool_eq(t, true, starts_with_ci(rem_fmt, df_cs("loc:")),
-	                  "unnamed node searches coordinates", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, starts_with_ci(rem_fmt, df_cs("loc:")), "unnamed node searches coordinates", __FILE__,
+	                  __LINE__);
 	dd_free(t->alloc, fixture_scratch, sizeof *fixture_scratch);
 }
 
@@ -5029,8 +5049,7 @@ static void should_suggest_places_from_nearby_photos(dd_test* t)
 		const df_location_suggestion* g1 = (const df_location_suggestion*)df_array_at(&groups, 1);
 
 		df_expect_text_ieq(t, pompei, g0->located.path, "the collection's photo lends its place", __FILE__, __LINE__);
-		if (df_expect_size_eq(t, 1u, g0->items.count, "to the one taken near it that can take one", __FILE__,
-		                      __LINE__))
+		if (df_expect_size_eq(t, 1u, g0->items.count, "to the one taken near it that can take one", __FILE__, __LINE__))
 		{
 			const df_unplaced_item* u0 = (const df_unplaced_item*)df_array_at(&g0->items, 0);
 			df_expect_text_ieq(t, first, u0->path, "and not to one whose place cannot be written", __FILE__, __LINE__);
@@ -5202,4 +5221,3 @@ const dd_test_suite df_test_locations_suite = {
 	locations_cases,
 	sizeof locations_cases / sizeof locations_cases[0],
 };
-

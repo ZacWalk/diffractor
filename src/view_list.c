@@ -326,7 +326,7 @@ void df_view_list_bind(df_view_list* list)
 	ui_table_state* ts = (ui_table_state*)ui_state(list->view, list->table_id);
 	if (ts != NULL)
 	{
-		ts->sort = list->sort_col >= 0 ? (uint32_t)(list->sort_col + 2 + 1) : 0u;
+		ts->sorted_by = list->sort_col >= 0 ? list->fields[2 + list->sort_col].at + 1u : 0u;
 		ts->descending = list->sort_descending ? 1u : 0u;
 	}
 

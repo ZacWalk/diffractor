@@ -227,10 +227,11 @@ void df_database_close(df_database* self);
 /* Loads all cached item_properties rows into self->state. Runs on DF_QUEUE_DATABASE. */
 dd_status df_database_load_index_values(const df_database* self, dd_error* error);
 
-/* Loads face records into faces when face search is turned on, or deletes them when turned off.
-   Runs on DF_QUEUE_DATABASE. */
+/* Loads stored records when search is turned on. Turning it off alone retains them. Runs on DF_QUEUE_DATABASE. */
 void df_database_load_face_records(const df_database* self, struct df_face_search* faces);
-void df_database_delete_face_records(const df_database* self);
+/* True only after the complete rewrite commits and the old WAL has been truncated. Safe to retry. */
+bool df_database_delete_face_records(const df_database* self);
+bool df_database_forget_face_book(df_database* self, uint64_t expected_generation);
 
 /* Opens, writes, polls, and closes the face database on DF_QUEUE_DATABASE. */
 void df_database_open_faces(df_database* self, dd_string path);

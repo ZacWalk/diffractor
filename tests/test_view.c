@@ -211,6 +211,72 @@ static void should_repaint_a_playing_movie_once_a_movie_frame(dd_test* t)
 	                  "and a rate the project never set counts whole seconds", __FILE__, __LINE__);
 }
 
+// The duration beside the slider was a label. Editing it must change only the focused item, in seconds.
+static void should_type_a_movie_duration(dd_test* t)
+{
+	ui_view* view = df_view_movie_ops.view();
+	uint32_t id = 0;
+	for (size_t i = 0; i < view->count; ++i)
+	{
+		if (view->def[i].kind == UI_NUMBER)
+		{
+			id = view->def[i].id;
+		}
+	}
+	if (!df_expect_bool_eq(t, true, id != 0, "the panel accepts a typed duration", __FILE__, __LINE__))
+	{
+		return;
+	}
+	df_test_fixture* fx = df_test_fixture_create(t, DF_ASYNC_DEFERRED);
+	if (!df_expect_bool_eq(t, true, fx != NULL, "fixture created", __FILE__, __LINE__))
+	{
+		return;
+	}
+	df_movie_view_state* mvs = df_app_movie_view_state();
+	const df_movie_view_state saved = *mvs;
+	df_movie_view_state_init(mvs);
+	const df_movie_clip screens[] = {df_make_movie_text(df_cs("Title"), 4.25), df_make_movie_text(df_cs("End"), 2.0)};
+	if (mvs->project && DD_EXPECT_OK(t, df_movie_project_reset(mvs->project, (df_movie_clip_view){screens, 2},
+	                                                           df_string_empty(), DF_MOVIE_KIND_MOVIE)))
+	{
+		df_movie_view_state_read_from_project(mvs);
+		df_view_state_set_view_mode(&fx->state, DF_VIEW_TYPE_MOVIE);
+		ui_event e = {.type = UI_EV_CHANGE, .id = id};
+		e.in.number = 7.3;
+		(void)df_view_movie_ops.fn(&fx->state, view, &e, NULL);
+		e.type = UI_EV_COMMIT;
+		(void)df_view_movie_ops.fn(&fx->state, view, &e, NULL);
+		df_expect_f64_eq(t, 7.3, df_movie_project_current_clip(mvs->project)->end, "typed seconds", __FILE__, __LINE__);
+		df_movie_view_undo();
+		df_expect_f64_eq(t, 4.25, df_movie_project_current_clip(mvs->project)->end, "undo restores exact length",
+		                 __FILE__, __LINE__);
+		mvs->playing = DF_MOVIE_PLAYING_MOVIE;
+		ui_event key = {.type = UI_EV_KEY,
+		                .in.input = {.kind = UI_IN_KEY_DOWN, .key = UI_KEY_END, .mods = UI_MOD_CTRL}};
+		(void)df_view_movie_ops.fn(&fx->state, view, &key, NULL);
+		df_expect_bool_eq(t, true, mvs->playing == DF_MOVIE_PLAYING_NOTHING && mvs->hold_tenths == 20,
+		                  "Ctrl+End parks playback without moving the selection", __FILE__, __LINE__);
+		df_movie_view_send_selection_to_end();
+		df_expect_text_eq(t, screens[0].text, df_cs(mvs->item_text), "the panel follows the moved selection", __FILE__,
+		                  __LINE__);
+		df_expect_bool_eq(t, true, mvs->playhead > 0.0, "the playhead follows the moved title", __FILE__, __LINE__);
+		key.in.input.key = UI_KEY_DELETE;
+		key.in.input.mods = 0;
+		(void)df_view_movie_ops.fn(&fx->state, view, &key, NULL);
+		df_expect_size_eq(t, 1, df_movie_project_size(mvs->project), "Delete removes the selection", __FILE__,
+		                  __LINE__);
+		key.in.input.key = 'Z';
+		key.in.input.mods = UI_MOD_CTRL;
+		(void)df_view_movie_ops.fn(&fx->state, view, &key, NULL);
+		df_expect_size_eq(t, 2, df_movie_project_size(mvs->project), "Ctrl+Z restores it", __FILE__, __LINE__);
+		df_view_state_set_view_mode(&fx->state, DF_VIEW_TYPE_ITEMS);
+	}
+	df_movie_view_reset();
+	df_movie_view_state_free(mvs);
+	*mvs = saved;
+	df_test_fixture_destroy(fx);
+}
+
 static void should_step_movie_clips_from_the_playhead_while_playing(dd_test* t)
 {
 	df_movie_clip clips[9];
@@ -2493,8 +2559,8 @@ static void should_stage_neighbour_stand_ins(dd_test* t)
 	df_view_state_update_selection(&fx->state);
 	(void)df_async_drain(1024);
 
-	const df_item* previous = df_view_state_next_item(&fx->state, false, false);
-	const df_item* next = df_view_state_next_item(&fx->state, true, false);
+	const df_item* previous = df_view_state_next_item(&fx->state, false);
+	const df_item* next = df_view_state_next_item(&fx->state, true);
 
 	df_expect_bool_eq(t, true, previous != NULL && next != NULL, "there are items to reach either side", __FILE__,
 	                  __LINE__);
@@ -2945,9 +3011,9 @@ static void should_survive_a_host_with_no_window(dd_test* t)
 	ui_scroller scroller;
 	memset(&scroller, 0, sizeof scroller);
 	scroller.viewport = (ld_sizef){190.0f, 400.0f};
-	scroller.content = (ld_sizef){200.0f, 4000.0f};
+	scroller.content = (ui_scroll_size){200.0, 4000.0};
 	df_scroll_into_view(&scroller, (ld_rectf){0.0f, 500.0f, 100.0f, 50.0f});
-	df_expect_bool_eq(t, true, scroller.offset.y > 0.0f, "the scroller still tracks its position", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, scroller.offset.y > 0.0, "the scroller still tracks its position", __FILE__, __LINE__);
 
 	df_view_items_ops.deactivate(&fx->state);
 	df_test_fixture_destroy(fx);
@@ -3970,6 +4036,7 @@ static void should_save_a_photo_turned_in_edit_over_itself(dd_test* t)
 		return;
 	}
 	const uint64_t key = listed->key;
+	fx->state.view_mode = DF_VIEW_TYPE_EDIT;
 	df_view_state_select_item(&fx->state, key, false, false, false);
 	df_view_state_update_selection(&fx->state);
 	df_view_edit_ops.activate(&fx->state, (ld_size){800, 600});
@@ -4059,8 +4126,47 @@ static void should_close_photo_edit_only_after_its_current_save(dd_test* t)
 		(void)df_async_drain(1024);
 		(void)DD_EXPECT(t, vs->view_mode == DF_VIEW_TYPE_EDIT && df_edit_view_has_changes());
 		(void)DD_EXPECT(t, df_file_handles_detached_read() == detached);
-		(void)DD_EXPECT(t, df_test_write_file(path, (dd_view_u8){original.p, original.count}));
+		// A decodable replacement must not inherit the draft for the photo we opened.
+		uint8_t* extra = df_array_push(&original);
+		if (DD_EXPECT(t, extra != NULL))
+		{
+			*extra = 1;
+		}
+		(void)DD_EXPECT(t, df_test_write_file(path, df_array_bytes(&original)));
+		df_edit_view_save_current();
+		(void)df_async_drain(1024);
+		sys_file_info replaced;
+		(void)DD_EXPECT(t, sys_path_info(path, &replaced, NULL) == DD_OK && replaced.size == original.count);
+		(void)DD_EXPECT(t, df_edit_view_has_changes());
 		df_array_free(&original);
+		df_view_edit_ops.deactivate(vs);
+		df_view_edit_ops.activate(vs, (ld_size){800, 600});
+		(void)df_async_drain(1024);
+		df_edit_view_rotate_clockwise();
+
+		// A writer can preserve the length and dates while changing the bytes.
+		df_array same_size;
+		df_array_init(&same_size, sizeof(uint8_t));
+		(void)DD_EXPECT_OK(t, df_test_read_file(path, &same_size));
+		if (DD_EXPECT(t, same_size.count > 0))
+		{
+			uint8_t* last = df_array_at(&same_size, same_size.count - 1);
+			*last = 2;
+			(void)DD_EXPECT(t, df_test_write_file(path, df_array_bytes(&same_size)));
+			(void)DD_EXPECT_OK(t, sys_path_set_times(path, SYS_TIME_UNSET, replaced.modified, replaced.accessed, NULL));
+			df_edit_view_save_current();
+			(void)df_async_drain(1024);
+			(void)DD_EXPECT(t, df_edit_view_has_changes());
+			*last = 1;
+			(void)DD_EXPECT(t, df_test_write_file(path, df_array_bytes(&same_size)));
+			(void)DD_EXPECT_OK(t, sys_path_set_times(path, SYS_TIME_UNSET, replaced.modified, replaced.accessed, NULL));
+		}
+		df_array_free(&same_size);
+
+		df_edit_view_save_current();
+		df_edit_view_set_brightness_for_tests(0.1);
+		(void)df_async_drain(1024);
+		(void)DD_EXPECT(t, vs->view_mode == DF_VIEW_TYPE_EDIT && df_edit_view_has_changes());
 
 		df_edit_view_save_and_close();
 		(void)DD_EXPECT(t, vs->view_mode == DF_VIEW_TYPE_EDIT && df_file_handles_detached_read() == detached + 1u);
@@ -5206,6 +5312,32 @@ static void should_keep_video_compare_preview_size_stable_and_sync_at_start(dd_t
 	df_test_fixture_destroy(fx);
 }
 
+// I and O used to mark zero and half the duration regardless of the frame shown.
+static void should_trim_at_the_edit_playhead(dd_test* t)
+{
+	df_test_fixture* fx = df_test_fixture_create(t, DF_ASYNC_DEFERRED);
+	if (!DD_EXPECT(t, fx != NULL))
+	{
+		return;
+	}
+	const df_av_edit_plan plan = {.can_edit = true, .has_video = true, .duration = 10.0};
+	df_edit_view_set_av_plan_for_tests(&plan);
+	df_display_state* display = fx->state.display;
+	display->player_media_info.start = 12.0;
+	display->has_position_override = true;
+	display->position_override = 14.25;
+	DD_EXPECT(t, df_view_edit_ops.key_down(&fx->state, 'I', 0));
+	display->position_override = 19.5;
+	DD_EXPECT(t, df_view_edit_ops.key_down(&fx->state, 'O', 0));
+	df_expect_f64_eq(t, 2.25, df_edit_view_av_draft().start, "I marks elapsed time", __FILE__, __LINE__);
+	df_expect_f64_eq(t, 7.501, df_edit_view_av_draft().end, "O includes the marked frame", __FILE__, __LINE__);
+	display->has_position_override = false;
+	DD_EXPECT(t, df_view_edit_ops.key_down(&fx->state, 'I', 0));
+	df_expect_f64_eq(t, 2.25, df_edit_view_av_draft().start, "no player preserves the trim", __FILE__, __LINE__);
+	df_edit_view_reset();
+	df_test_fixture_destroy(fx);
+}
+
 // Issue #268 - Video Edit should undo trim, mute, and rotate with Ctrl+Z, coalesce a dragged trim handle
 // into a single undo step, and ignore Escape-cancelled drags.
 static void should_undo_video_edit_changes_with_ctrl_z_and_coalesce_trim_drags(dd_test* t)
@@ -5885,6 +6017,7 @@ static void should_clear_the_window_when_the_listing_changes(dd_test* t)
 
 static const dd_test_case view_cases[] = {
 	{"Should decide when Movie clip sessions are retired", should_decide_when_movie_clip_sessions_are_retired},
+	{"Should type a movie duration", should_type_a_movie_duration},
 	{"Should step Movie clips from the playhead while playing",
      should_step_movie_clips_from_the_playhead_while_playing},
 	{"Should repaint a playing Movie once a movie frame", should_repaint_a_playing_movie_once_a_movie_frame},
@@ -5934,6 +6067,7 @@ static const dd_test_case view_cases[] = {
 	{"Should move a tone slider by its histogram handle", should_move_a_tone_slider_by_its_histogram_handle},
 	{"Should compare an edit with the original by its handle", should_compare_an_edit_with_the_original_by_its_handle},
 	{"Should preview a video draft in Edit", should_preview_a_video_draft_in_edit},
+	{"Should trim at the Edit playhead", should_trim_at_the_edit_playhead},
 	{"Should drag Edit trim handles along the scrubber", should_drag_edit_trim_handles_along_the_scrubber},
 	{"Should keep video compare preview size stable and sync at start",
      should_keep_video_compare_preview_size_stable_and_sync_at_start},

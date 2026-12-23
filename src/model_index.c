@@ -33,6 +33,7 @@
 #include "util_crash_files_db.h"
 #include "util_text.h"
 
+#include "libdesktop/draw/surface.h"
 #include "libdesktop/sys/atomic.h"
 #include "libdesktop/sys/file.h"
 #include "libdesktop/sys/listing.h"
@@ -2638,10 +2639,11 @@ static void update_search_index_task(dd_view_u8 payload)
 	{
 		return;
 	}
-	const df_index_state_ptr_payload* p = (const df_index_state_ptr_payload*)payload.p;
+	df_index_state_ptr_payload p;
+	memcpy(&p, payload.p, sizeof p);
 	if (!df_app_is_closing())
 	{
-		df_index_state_update_search_index(p->self);
+		df_index_state_update_search_index(p.self);
 	}
 }
 
@@ -4793,9 +4795,10 @@ dd_status df_index_state_scan_roots(df_index_state* self, const df_index_roots* 
 	memset(&permit, 0, sizeof permit);
 	if (!df_scan_io_gate_start_index(self->faces != NULL ? &self->faces->scan_io : NULL, false, &permit))
 	{
-		return DD_OK;
+		return DD_CANCELLED;
 	}
 
+	dd_status scan_status = DD_OK;
 	const int64_t now = sys_utc_now();
 	df_array folders_to_scan;
 	df_array_init(&folders_to_scan, sizeof(dd_string));
@@ -4806,6 +4809,10 @@ dd_status df_index_state_scan_roots(df_index_state* self, const df_index_roots* 
 		{
 			*slot = *(const dd_string*)df_array_at(&roots->folders, i);
 		}
+		else
+		{
+			scan_status = DD_NO_MEMORY;
+		}
 	}
 
 	bool update_summary = false;
@@ -4814,7 +4821,7 @@ dd_status df_index_state_scan_roots(df_index_state* self, const df_index_roots* 
 	df_hash revisited;
 	df_hash_init(&revisited);
 
-	while (folders_to_scan.count > 0)
+	while (folders_to_scan.count > 0 && scan_status == DD_OK)
 	{
 		if (df_cancelled(cancel, cancel_gen))
 		{
@@ -4839,17 +4846,30 @@ dd_status df_index_state_scan_roots(df_index_state* self, const df_index_roots* 
 			{
 				*slot = folder_path;
 			}
+			else
+			{
+				scan_status = DD_NO_MEMORY;
+			}
 			df_index_folder_release(node.folder);
 			continue;
 		}
 
-		if (node.enumeration_failed && out_unlisted != NULL)
+		sys_file_info folder_info;
+		if (out_unlisted != NULL &&
+		    (node.enumeration_failed || node.deferred || node.folder == NULL ||
+		     sys_path_info(folder_path, &folder_info, NULL) != DD_OK || folder_info.kind != SYS_KIND_DIRECTORY))
 		{
 			dd_string* slot = (dd_string*)df_array_push(out_unlisted);
 			if (slot != NULL)
 			{
 				*slot = df_intern(folder_path);
 			}
+			else
+			{
+				scan_status = DD_NO_MEMORY;
+			}
+			df_index_folder_release(node.folder);
+			continue;
 		}
 
 		if (node.folder == NULL)
@@ -4883,6 +4903,11 @@ dd_status df_index_state_scan_roots(df_index_state* self, const df_index_roots* 
 				out->folder = df_intern(folder_path);
 				out->item = src_folder->files[i];
 			}
+			else
+			{
+				scan_status = DD_NO_MEMORY;
+				break;
+			}
 		}
 		df_index_folder_release(updated_folder);
 
@@ -4903,6 +4928,11 @@ dd_status df_index_state_scan_roots(df_index_state* self, const df_index_roots* 
 					{
 						*slot = child_path;
 					}
+					else
+					{
+						scan_status = DD_NO_MEMORY;
+						break;
+					}
 				}
 			}
 		}
@@ -4911,7 +4941,7 @@ dd_status df_index_state_scan_roots(df_index_state* self, const df_index_roots* 
 		df_index_folder_release(node.folder);
 	}
 
-	for (size_t i = 0; i < roots->files.count; ++i)
+	for (size_t i = 0; i < roots->files.count && scan_status == DD_OK; ++i)
 	{
 		if (df_cancelled(cancel, cancel_gen))
 		{
@@ -4920,9 +4950,11 @@ dd_status df_index_state_scan_roots(df_index_state* self, const df_index_roots* 
 		const dd_string file_path = *(const dd_string*)df_array_at(&roots->files, i);
 		const dd_string folder_path = sys_path_folder(file_path);
 		const df_validate_folder_result node = df_index_state_validate_folder(self, folder_path, true, now);
-		if (node.folder == NULL)
+		if (node.enumeration_failed || node.deferred || node.folder == NULL)
 		{
-			continue;
+			df_index_folder_release(node.folder);
+			scan_status = DD_IO;
+			break;
 		}
 		const df_index_file* found_file = df_index_folder_find_file(node.folder, sys_path_file_name(file_path));
 		if (found_file != NULL)
@@ -4940,7 +4972,15 @@ dd_status df_index_state_scan_roots(df_index_state* self, const df_index_roots* 
 				out->folder = df_intern(folder_path);
 				out->item = updated_file != NULL ? *updated_file : *found_file;
 			}
+			else
+			{
+				scan_status = DD_NO_MEMORY;
+			}
 			df_index_folder_release(updated_folder);
+		}
+		else
+		{
+			scan_status = DD_NOT_FOUND;
 		}
 		df_index_folder_release(node.folder);
 	}
@@ -4954,7 +4994,7 @@ dd_status df_index_state_scan_roots(df_index_state* self, const df_index_roots* 
 	{
 		df_index_state_invalidate_view(self, DF_VIEW_INVALID_INDEX_SUMMARY);
 	}
-	return DD_OK;
+	return scan_status;
 }
 
 /* ---- Offline / shell property scanning ----------------------------------------------------------------------- */
@@ -5675,54 +5715,180 @@ bool df_index_state_is_sidecar_of(df_index_state* self, dd_string main_path, dd_
 	return matched;
 }
 
-const df_image* df_index_state_decode_thumbnail_for_item(df_index_state* self, dd_string path, ld_size wanted)
+df_preview_key df_index_preview_key(df_index_state* index, dd_string path)
 {
-	if (path.len == 0)
-	{
-		return NULL;
-	}
 	df_index_file file;
-	memset(&file, 0, sizeof file);
-	const bool found = self != NULL && df_index_state_find_item(self, path, &file);
-	df_file_type_ref ft = found && file.ft != NULL ? file.ft : df_files_file_type_from_name(path);
-	const dd_string xmp = (found && file.has_metadata) ? file.metadata.xmp : df_string_empty();
-
-	df_files ff;
-	if (df_files_init(&ff) != DD_OK)
+	if (index == NULL || path.len == 0 || !df_index_state_find_item(index, path, &file) || file.ft == NULL)
 	{
-		return NULL;
+		return (df_preview_key){0};
 	}
+	return (df_preview_key){.path = path,
+	                        .revision = df_index_file_revision_of(&file),
+	                        .xmp = file.has_metadata ? file.metadata.xmp : df_string_empty(),
+	                        .ft = file.ft,
+	                        .orientation = file.has_metadata ? file.metadata.orientation : DD_ORIENTATION_TOP_LEFT,
+	                        .offline = (file.flags & DF_INDEX_ITEM_IS_OFFLINE) != 0,
+	                        .rotated = df_setting()->show_rotated};
+}
 
-	const df_image* surf = NULL;
-	if (found && (file.flags & DF_INDEX_ITEM_IS_OFFLINE) != 0)
+bool df_preview_key_eq(df_preview_key a, df_preview_key b)
+{
+	return df_index_file_revision_eq(a.revision, b.revision) && a.ft == b.ft && a.orientation == b.orientation &&
+	       a.offline == b.offline && a.rotated == b.rotated && dd_string_eq(a.path, b.path) &&
+	       dd_string_eq(a.xmp, b.xmp);
+}
+
+typedef struct df_preview_job
+{
+	df_ui_parcel parcel;
+	df_preview_key key;
+	uint64_t request;
+	df_preview_ready* ready;
+	const df_encoded_image* encoded;
+	const df_image* image;
+} df_preview_job;
+
+static void preview_done(df_ui_parcel* parcel)
+{
+	df_preview_job* job = (df_preview_job*)parcel;
+	LD_CHECK(df_is_ui_thread());
+	job->ready(job->request, job->key, job->image);
+	df_encoded_image_release(job->encoded);
+	df_image_release(job->image);
+	dd_free(df_alloc(), job, sizeof *job);
+}
+
+static void preview_return(void* block)
+{
+	df_preview_job* job = block;
+	df_ui_post_parcel(&job->parcel, preview_done);
+}
+
+static const ld_size preview_extent = {256, 256};
+
+static void preview_finish(df_preview_job* job, df_files* ff, const df_image* image, dd_orientation orientation)
+{
+	const df_image* fitted = df_files_fit_within(ff, image, preview_extent);
+	const draw_simple_transform turn = job->key.rotated ? draw_orientation_transform(orientation) : DRAW_SIMPLE_NONE;
+	if (fitted == NULL || turn == DRAW_SIMPLE_NONE)
 	{
-		const df_encoded_image* shell_thumb = NULL;
-		if (df_read_shell_thumbnail(path, wanted, true, &shell_thumb) == DF_SHELL_PROPS_OK &&
-		    df_encoded_image_is_valid(shell_thumb))
-		{
-			surf = df_files_image_to_surface(&ff, shell_thumb, wanted, false, NULL, 0, DF_DECODE_INTENT_THUMBNAIL);
-		}
-		df_encoded_image_release(shell_thumb);
+		job->image = fitted;
+		return;
+	}
+	const bool swap = draw_simple_transform_swaps(turn);
+	const int32_t w = fitted->pixels.width;
+	const int32_t h = fitted->pixels.height;
+	df_image* turned = df_image_create(fitted->pixels.format, swap ? h : w, swap ? w : h);
+	if (turned != NULL && draw_surface_transform(df_image_view(fitted), turn, turned->pixels) == DD_OK)
+	{
+		job->image = turned;
 	}
 	else
 	{
-		df_file_scan_result sr = df_files_scan_file(&ff, path, true, ft, xmp, wanted, LF_SCAN_INTENT_INDEX, false);
-		if (sr.thumbnail_surface != NULL)
-		{
-			surf = df_image_retain(sr.thumbnail_surface);
-		}
-		else if (df_encoded_image_is_valid(sr.thumbnail_image))
-		{
-			surf = df_files_image_to_surface(&ff, sr.thumbnail_image, wanted, false, NULL, 0,
-			                                 DF_DECODE_INTENT_THUMBNAIL);
-		}
-		else if (df_encoded_image_is_valid(sr.cover_art))
-		{
-			surf = df_files_image_to_surface(&ff, sr.cover_art, wanted, false, NULL, 0, DF_DECODE_INTENT_THUMBNAIL);
-		}
-		df_file_scan_result_free(&sr);
+		df_image_release(turned);
 	}
+	df_image_release(fitted);
+}
 
-	df_files_free(&ff);
-	return surf;
+static void preview_read(void* block)
+{
+	df_preview_job* job = block;
+	const df_preview_key key = job->key;
+	df_files ff;
+	if (df_files_init(&ff) == DD_OK)
+	{
+		if (key.offline)
+		{
+			const df_encoded_image* shell = NULL;
+			if (df_read_shell_thumbnail(key.path, preview_extent, true, &shell) == DF_SHELL_PROPS_OK &&
+			    df_encoded_image_is_valid(shell))
+			{
+				const df_image* image = df_files_image_to_surface(&ff, shell, preview_extent, false, NULL, 0,
+				                                                  DF_DECODE_INTENT_THUMBNAIL);
+				preview_finish(job, &ff, image, shell->orientation);
+				df_image_release(image);
+			}
+			df_encoded_image_release(shell);
+		}
+		else
+		{
+			df_file_scan_result scan = df_files_scan_file(&ff, key.path, true, key.ft, key.xmp, preview_extent,
+			                                              LF_SCAN_INTENT_INDEX, false);
+			const df_encoded_image* encoded = df_encoded_image_is_valid(scan.thumbnail_image) ? scan.thumbnail_image
+			                                                                                  : scan.cover_art;
+			const df_image* decoded = scan.thumbnail_surface == NULL && df_encoded_image_is_valid(encoded)
+			                              ? df_files_image_to_surface(&ff, encoded, preview_extent, false, NULL, 0,
+			                                                          DF_DECODE_INTENT_THUMBNAIL)
+			                              : NULL;
+			preview_finish(job, &ff, decoded != NULL ? decoded : scan.thumbnail_surface,
+			               scan.thumbnail_orientation_applied ? DD_ORIENTATION_TOP_LEFT : scan.orientation);
+			df_image_release(decoded);
+			df_file_scan_result_free(&scan);
+		}
+		df_files_free(&ff);
+	}
+	preview_return(job);
+}
+
+static void preview_decode(void* block)
+{
+	df_preview_job* job = block;
+	df_files ff;
+	if (df_files_init(&ff) == DD_OK)
+	{
+		const df_image* image = df_files_image_to_surface(&ff, job->encoded, preview_extent, false, NULL, 0,
+		                                                  DF_DECODE_INTENT_THUMBNAIL);
+		preview_finish(job, &ff, image, job->key.orientation);
+		df_image_release(image);
+		df_files_free(&ff);
+	}
+	if (job->image != NULL)
+	{
+		preview_return(job);
+	}
+	else
+	{
+		/* A corrupt cache entry is a miss. A refusal returns the empty job to the UI. */
+		(void)df_async_post_owned(DF_QUEUE_SCAN_DISPLAYED_ITEMS, preview_read, job, preview_return);
+	}
+}
+
+static void preview_lookup(void* block)
+{
+	df_preview_job* job = block;
+	const df_database* db = df_app_database();
+	if (df_database_is_open(db))
+	{
+		df_db_thumbnail cached = df_database_load_thumbnail(db, job->key.path);
+		if (cached.last_indexed == job->key.revision.modified)
+		{
+			job->encoded = df_encoded_image_retain(df_encoded_image_is_valid(cached.thumb) ? cached.thumb
+			                                                                               : cached.cover_art);
+		}
+		df_db_thumbnail_free(&cached);
+		if (df_encoded_image_is_valid(job->encoded))
+		{
+			(void)df_async_post_owned(DF_QUEUE_THUMBNAIL_DECODE, preview_decode, job, preview_return);
+			return;
+		}
+	}
+	(void)df_async_post_owned(DF_QUEUE_SCAN_DISPLAYED_ITEMS, preview_read, job, preview_return);
+}
+
+void df_index_request_preview(df_preview_key key, uint64_t request, df_preview_ready* ready)
+{
+	LD_CHECK(df_is_ui_thread());
+	df_preview_job* job = dd_alloc(df_alloc(), sizeof *job);
+	if (job == NULL)
+	{
+		ready(request, key, NULL);
+		return;
+	}
+	*job = (df_preview_job){.key = key, .request = request, .ready = ready};
+	if (df_async_mode_now() != DF_ASYNC_THREADS && df_async_test_database() == NULL)
+	{
+		(void)df_async_post_owned(DF_QUEUE_SCAN_DISPLAYED_ITEMS, preview_read, job, preview_return);
+		return;
+	}
+	(void)df_async_post_owned(DF_QUEUE_DATABASE, preview_lookup, job, preview_return);
 }

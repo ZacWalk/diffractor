@@ -85,8 +85,7 @@ enum
 	DF_RENDER_SLOT_COUNT = 2,
 	DF_MAX_SONG_CHIPS = 64,
 	DF_MAX_PROBE_RETRIES = 2,
-	DF_MOVIE_TEXT_CAP = DF_MOVIE_MAX_TEXT_BYTES + 1,
-	DF_MOVIE_HOLD_VALUE_CAP = 32
+	DF_MOVIE_TEXT_CAP = DF_MOVIE_MAX_TEXT_BYTES + 1
 };
 
 static const size_t DF_NO_SLOT = SIZE_MAX;
@@ -140,7 +139,11 @@ enum
 	ID_HOLD_VALUE = 115,
 	ID_TEXT_LABEL = 116,
 	ID_TEXT_EDIT = 117,
-	ID_STABILIZE_CHECK = 118
+	ID_STABILIZE_CHECK = 118,
+	ID_INFO_PANEL = 119,
+	ID_HOLD_LABEL = 120,
+	ID_MOVIE_SPLIT,
+	ID_MOVIE_INFO_ICON
 };
 
 enum
@@ -159,6 +162,8 @@ typedef struct df_movie_view_block
 {
 	ui_view view;
 	ui_canvas_state movie_canvas;
+	ui_split_state split;
+	ui_canvas_state info_icon;
 	ui_scroll_state panel_scroll;
 	ui_box_state info_panel;
 	ui_label_state info_heading;
@@ -179,8 +184,7 @@ typedef struct df_movie_view_block
 	ui_box_state hold_row;
 	ui_label_state hold_label;
 	ui_slider_state hold_slider;
-	ui_label_state hold_value;
-	char hold_value_buf[DF_MOVIE_HOLD_VALUE_CAP];
+	ui_number_state hold_value;
 	ui_label_state text_label;
 	char text_label_buf[DF_NAME_CAP];
 	ui_text_area_state text_edit;
@@ -190,7 +194,13 @@ typedef struct df_movie_view_block
 } df_movie_view_block;
 
 static const ui_def movie_view_def[] = {
-	{.kind = UI_ROW, .children = 2},
+	{.kind = UI_SPLIT,
+     .children = 2,
+     .id = ID_MOVIE_SPLIT,
+     .state = offsetof(df_movie_view_block, split),
+     .style = UI_SPLIT_ROW,
+     .flags = UI_SPLIT_RATIO,
+     .min = 260.0},
 	{.kind = UI_CANVAS,
      .id = ID_MOVIE_CANVAS,
      .grow = 1,
@@ -199,20 +209,28 @@ static const ui_def movie_view_def[] = {
      .flags = UI_FOCUSABLE | UI_DROP},
 	{.kind = UI_SCROLL,
      .id = ID_PANEL_SCROLL,
-     .width = 320,
      .state = offsetof(df_movie_view_block, panel_scroll),
      .style = UI_SCROLL_VERTICAL,
-     .flags = UI_PANEL | UI_BORDER,
      .children = 1},
-	{.kind = UI_COLUMN, .pad = 10, .gap = 8, .children = 14},
+	{.kind = UI_COLUMN, .pad = 10, .gap = 8, .children = 15},
 	{.kind = UI_COLUMN,
+     .id = ID_INFO_PANEL,
      .pad = 8,
      .gap = 4,
      .flags = UI_PANEL,
      .state = offsetof(df_movie_view_block, info_panel),
      .children = 2},
+	{.kind = UI_ROW, .children = 2, .gap = 8},
+	{.kind = UI_CANVAS,
+     .id = ID_MOVIE_INFO_ICON,
+     .width = 36,
+     .height = 36,
+     .icon = DF_ICON_MOVIES,
+     .state = offsetof(df_movie_view_block, info_icon)},
 	{.kind = UI_LABEL,
      .id = ID_INFO_HEADING,
+     .grow = 1,
+     .flags = UI_WRAP,
      .label = DF_T_MOVIE_TITLE,
      .style = UI_TEXT_HEADING,
      .state = offsetof(df_movie_view_block, info_heading)},
@@ -257,21 +275,29 @@ static const ui_def movie_view_def[] = {
      .capacity = sizeof(((df_movie_view_block*)0)->clip_text_buf)},
 	{.kind = UI_CANVAS, .id = ID_TRIM_CANVAS, .height = 175, .state = offsetof(df_movie_view_block, trim_canvas)},
 	{.kind = UI_CANVAS, .id = ID_SONG_CANVAS, .height = 36, .state = offsetof(df_movie_view_block, song_canvas)},
-	{.kind = UI_ROW, .id = ID_HOLD_ROW, .gap = 6, .state = offsetof(df_movie_view_block, hold_row), .children = 3},
-	{.kind = UI_LABEL, .label = DF_T_MOVIE_TEXT_LENGTH, .state = offsetof(df_movie_view_block, hold_label)},
+	{.kind = UI_LABEL,
+     .id = ID_HOLD_LABEL,
+     .label = DF_T_MOVIE_TEXT_LENGTH,
+     .flags = UI_WRAP,
+     .state = offsetof(df_movie_view_block, hold_label)},
+	{.kind = UI_ROW, .id = ID_HOLD_ROW, .gap = 6, .state = offsetof(df_movie_view_block, hold_row), .children = 2},
 	{.kind = UI_SLIDER,
      .id = ID_HOLD_SLIDER,
+     .label = DF_T_MOVIE_TEXT_LENGTH,
      .grow = 1,
      .min = 1.0,
      .max = 600.0,
      .step = 1.0,
      .state = offsetof(df_movie_view_block, hold_slider)},
-	{.kind = UI_LABEL,
+	{.kind = UI_NUMBER,
      .id = ID_HOLD_VALUE,
-     .width = 48,
-     .state = offsetof(df_movie_view_block, hold_value),
-     .buffer = offsetof(df_movie_view_block, hold_value_buf),
-     .capacity = sizeof(((df_movie_view_block*)0)->hold_value_buf)},
+     .label = DF_T_MOVIE_TEXT_LENGTH,
+     .width = 64,
+     .style = UI_NUMBER_PLAIN,
+     .min = 0.1,
+     .max = 60.0,
+     .step = 0.1,
+     .state = offsetof(df_movie_view_block, hold_value)},
 	{.kind = UI_LABEL,
      .id = ID_TEXT_LABEL,
      .state = offsetof(df_movie_view_block, text_label),
@@ -279,6 +305,7 @@ static const ui_def movie_view_def[] = {
      .capacity = sizeof(((df_movie_view_block*)0)->text_label_buf)},
 	{.kind = UI_TEXT_AREA,
      .id = ID_TEXT_EDIT,
+     .label = DF_T_MOVIE_SCREEN_TEXT,
      .height = 76,
      .flags = UI_WRAP,
      .state = offsetof(df_movie_view_block, text_edit),
@@ -514,6 +541,7 @@ typedef struct df_view_movie_state
 	float splitter_min_above;
 	float splitter_outer_bottom;
 	bool splitter_tracking;
+	bool splitter_hot;
 
 	/* Scrubber drag */
 	bool scrubber_held;
@@ -614,13 +642,11 @@ static void movie_view_stop_preview_audio(void);
 static void movie_view_start_preview_audio(void);
 static void movie_view_reset_preview_audio(void);
 static void movie_view_pump_preview_audio(void);
-static void movie_view_load_project(dd_string path);
+static void movie_view_load_project(dd_string path, bool confirmed);
 static void movie_view_save_project_with_after(df_movie_after_save_kind after_kind, dd_string load_path);
 static bool movie_view_confirm_render_cancel(df_movie_after_save_kind after_kind, dd_string load_path);
 static bool movie_view_confirm_save_or_discard(df_movie_after_save_kind after_kind, dd_string load_path);
 static void movie_view_discard_timeline(void);
-static void movie_view_seed_from(dd_view_string paths);
-static void movie_view_add_paths_at(dd_view_string paths, size_t at);
 static void movie_view_invalidate_canvas(void);
 static void movie_view_invalidate_controls(void);
 static void movie_view_sources_clear(void);
@@ -695,9 +721,12 @@ static void movie_collect_media_paths(const df_item_set* items, df_array* out_pa
 		char path_buf[DF_PATH_CAP];
 		const dd_string path = df_item_path(item, dd_slice_of(path_buf, sizeof path_buf));
 		dd_string* slot = (dd_string*)df_array_push(out_paths);
-		if (slot)
+		const dd_status st = slot ? df_intern_checked(path, slot) : DD_NO_MEMORY;
+		if (st != DD_OK)
 		{
-			*slot = df_intern(path);
+			df_array_clear(out_paths);
+			df_dialog_message(DF_ICON_ERROR, df_tt(DF_T_MOVIE_TITLE), dd_status_name(st), NULL, NULL);
+			return;
 		}
 	}
 }
@@ -1494,9 +1523,11 @@ df_image* df_make_movie_backdrop(const df_image* source, ld_size frame)
 				const uint8_t* row = source->pixels.pixels + (ptrdiff_t)sy * source->pixels.stride + (size_t)x0 * 4;
 				for (int32_t sx = 0; sx < x1 - x0; ++sx)
 				{
+					const uint8_t* pixel = row + (size_t)sx * 4;
+					const uint32_t alpha = source->pixels.format == DD_PIXEL_BGRA8 ? pixel[3] : 255u;
 					for (int32_t c = 0; c < 3; ++c)
 					{
-						sum[c] += row[(size_t)sx * 4 + (size_t)c];
+						sum[c] += pixel[c] * alpha;
 					}
 				}
 			}
@@ -1504,7 +1535,7 @@ df_image* df_make_movie_backdrop(const df_image* source, ld_size frame)
 			const size_t at = (size_t)y * (size_t)small.width + (size_t)x;
 			for (int32_t c = 0; c < 3; ++c)
 			{
-				planes[c][at] = (float)sum[c] / count;
+				planes[c][at] = (float)sum[c] / (count * 255.0f);
 			}
 		}
 	}
@@ -2063,24 +2094,41 @@ static void render_add_weighted_audio(int16_t* chunk, size_t chunk_len, dd_view_
 	}
 }
 
+// Return premultiplied colours for the weighted mix over black or the Short's backdrop.
+// Premultiply before interpolation so hidden colours cannot bleed into neighbouring pixels.
 static df_image* render_scale_surface(const df_image* src, ld_size target_size)
 {
-	if (!src || target_size.width <= 0 || target_size.height <= 0)
+	if (!src || target_size.width <= 0 || target_size.height <= 0 ||
+	    (src->pixels.format != DD_PIXEL_BGRX8 && src->pixels.format != DD_PIXEL_BGRA8))
 	{
 		return NULL;
 	}
+	df_image* premultiplied = NULL;
+	if (src->pixels.format == DD_PIXEL_BGRA8)
+	{
+		premultiplied = df_image_copy(df_image_view(src));
+		if (!premultiplied || draw_surface_premultiply(premultiplied->pixels) != DD_OK)
+		{
+			df_image_release(premultiplied);
+			return NULL;
+		}
+		src = premultiplied;
+	}
 	if (src->pixels.width == target_size.width && src->pixels.height == target_size.height)
 	{
-		return df_image_copy(df_image_view(src));
+		return premultiplied ? premultiplied : df_image_copy(df_image_view(src));
 	}
-	df_image* dst = df_image_create(DD_PIXEL_BGRX8, target_size.width, target_size.height);
+	// The resizer requires matching formats. PNGs can carry alpha even when every pixel is opaque.
+	df_image* dst = df_image_create(src->pixels.format, target_size.width, target_size.height);
 	if (!dst)
 	{
+		df_image_release(premultiplied);
 		return NULL;
 	}
 	dd_arena scratch = {0};
 	dd_arena_init_growable(&scratch, df_alloc(), 64 * 1024);
 	const dd_status st = draw_surface_bilinear_resize(df_image_view(src), &scratch, dst->pixels);
+	df_image_release(premultiplied);
 	dd_arena_free(&scratch);
 	if (st != DD_OK)
 	{
@@ -2122,7 +2170,17 @@ static df_image* render_compose_on_backdrop(const df_image* source, ld_size fram
 		              target.left;
 		for (int32_t x = 0; x < cols; ++x)
 		{
-			d[x] = s[x] | UINT32_C(0xff000000);
+			const uint32_t alpha = fitted->pixels.format == DD_PIXEL_BGRA8 ? s[x] >> 24 : 255u;
+			uint32_t pixel = s[x] | UINT32_C(0xff000000);
+			if (alpha < 255u)
+			{
+				for (int32_t shift = 0; shift < 24; shift += 8)
+				{
+					const uint32_t background = (d[x] >> shift) & 0xffu;
+					pixel += ((background * (255u - alpha) + 127u) / 255u) << shift;
+				}
+			}
+			d[x] = pixel;
 		}
 	}
 	df_image_release(fitted);
@@ -2434,7 +2492,7 @@ static df_movie_render_result render_movie_frames(df_movie_writer* writer, df_im
 		return result;
 	}
 
-	if (control && !df_movie_render_control_claim_publication(control))
+	if ((token && df_cancelled(token, token_gen)) || (control && !df_movie_render_control_claim_publication(control)))
 	{
 		(void)sys_path_delete(staged, NULL);
 		result.cancelled = true;
@@ -2614,22 +2672,28 @@ df_movie_shorts_result df_render_movie_shorts(df_movie_clip_view clips, dd_strin
 	df_movie_shorts_result_init(&result);
 	result.last.ok = true;
 
-	df_array items;
-	df_array_init(&items, sizeof(df_movie_clip));
+	size_t count = 0;
 	for (size_t i = 0; i < clips.len; ++i)
 	{
 		if (!clips.p[i].is_text)
 		{
-			df_movie_clip* dst = (df_movie_clip*)df_array_push(&items);
-			if (dst)
-			{
-				*dst = clips.p[i];
-			}
+			++count;
 		}
 	}
-
-	for (size_t i = 0; i < items.count; ++i)
+	if (df_array_reserve(&result.made, count) != DD_OK)
 	{
+		result.last.ok = false;
+		result.last.reason = DF_MOVIE_RENDER_ERR_NO_MEMORY;
+		return result;
+	}
+
+	for (size_t i = 0; i < clips.len; ++i)
+	{
+		const df_movie_clip* one = &clips.p[i];
+		if (one->is_text)
+		{
+			continue;
+		}
 		if (token && df_cancelled(token, token_gen))
 		{
 			memset(&result.last, 0, sizeof result.last);
@@ -2637,13 +2701,13 @@ df_movie_shorts_result df_render_movie_shorts(df_movie_clip_view clips, dd_strin
 			break;
 		}
 
-		const df_movie_clip* one = (const df_movie_clip*)df_array_at(&items, i);
 		const df_movie_clip_view one_view = {one, 1};
 
 		char base_buf[DF_NAME_CAP];
 		const dd_string name = df_movie_short_name(one, dd_slice_of(base_buf, sizeof base_buf));
 
-		char candidate_name[DF_NAME_CAP];
+		/* Leave space for the extension and counter even when the title filled its buffer. */
+		char candidate_name[DF_NAME_CAP + 32];
 		char path_buf[DF_PATH_CAP];
 		snprintf(candidate_name, sizeof candidate_name, "%.*s.mp4", (int)name.len, name.p ? (const char*)name.p : "");
 		dd_string dest = df_path_combine(folder, df_cs(candidate_name), dd_slice_of(path_buf, sizeof path_buf));
@@ -2673,7 +2737,7 @@ df_movie_shorts_result df_render_movie_shorts(df_movie_clip_view clips, dd_strin
 
 		df_movie_render_control local_ctrl;
 		df_movie_render_control_init(&local_ctrl);
-		df_shorts_one_report_ctx rctx = {report, report_ctx, i, items.count};
+		df_shorts_one_report_ctx rctx = {report, report_ctx, result.made.count, count};
 
 		result.last = df_render_movie_to_file(&req, shorts_one_progress, &rctx, token, token_gen, &local_ctrl);
 		if (!result.last.ok)
@@ -2686,13 +2750,9 @@ df_movie_shorts_result df_render_movie_shorts(df_movie_clip_view clips, dd_strin
 		}
 
 		dd_string* made_slot = (dd_string*)df_array_push(&result.made);
-		if (made_slot)
-		{
-			*made_slot = req.path;
-		}
+		*made_slot = req.path;
 	}
 
-	df_array_free(&items);
 	return result;
 }
 
@@ -3472,8 +3532,7 @@ static void movie_draw_text_px(const ui_paint_event* p, draw_font font, draw_tex
 	{
 		return;
 	}
-	const int32_t y = box.top + df_max_i32(0, (h - layout->extent.height) / 2);
-	draw_list_text(p->rec, layout, (ld_point){box.left, y}, colour, (draw_highlight_view){NULL, 0});
+	draw_list_text(p->rec, layout, (ld_point){box.left, box.top}, colour, (draw_highlight_view){NULL, 0});
 }
 
 static void movie_draw_icon_px(const ui_paint_event* p, draw_font icon_font, uint32_t codepoint, ld_rect box,
@@ -4915,6 +4974,7 @@ static void movie_view_paint_canvas(const ui_paint_event* p, const ui_theme* the
 	const float w = (float)(p->pixels.right - p->pixels.left) / p->scale;
 	const float h = (float)(p->pixels.bottom - p->pixels.top) / p->scale;
 	movie_view_layout_canvas(w, h, p->scale);
+	draw_list_fill_rect(p->rec, p->pixels, draw_color_from_color32(theme->panel));
 
 	const draw_font font = movie_ui_font(p, theme, false);
 	const draw_font icon_font = movie_icon_font(p, theme, 16.0f);
@@ -5033,12 +5093,24 @@ static void movie_view_paint_canvas(const ui_paint_event* p, const ui_theme* the
 
 	const ld_rect spl_px = dip_to_px_rect(state.splitter_bounds, p->scale, p->pixels);
 	const int32_t spl_mid = (spl_px.top + spl_px.bottom) / 2;
-	const int32_t spl_w = df_max_i32(24, (int32_t)lroundf(36.0f * p->scale));
 	const int32_t spl_cx = (spl_px.left + spl_px.right) / 2;
-	const draw_color spl_clr = state.splitter_tracking ? draw_color_from_color32(theme->accent)
-	                                                   : draw_color_with_alpha(fg, 0.35f);
-	draw_list_fill_rounded_rect(p->rec, (ld_rect){spl_cx - spl_w / 2, spl_mid - 1, spl_cx + spl_w / 2, spl_mid + 2}, 1,
-	                            spl_clr);
+	const bool hot = state.splitter_tracking || state.splitter_hot;
+	const int32_t step = df_max_i32(1, (int32_t)lroundf(6.0f * p->scale));
+	const int32_t half = df_max_i32(1, (int32_t)((hot ? 4.5f : 3.0f) * p->scale * 0.5f));
+	const int32_t gap = (int32_t)lroundf((float)(spl_px.right - spl_px.left) * 0.03f);
+	const draw_color line = draw_color_from_color32(theme->divider);
+	const draw_color dots = draw_color_from_color32(hot ? theme->scroll_thumb_hover : theme->scroll_thumb);
+	if (spl_cx - 2 * step > spl_px.left + gap)
+	{
+		draw_list_fill_rect(p->rec, (ld_rect){spl_px.left + gap, spl_mid, spl_cx - 2 * step, spl_mid + 1}, line);
+		draw_list_fill_rect(p->rec, (ld_rect){spl_cx + 2 * step, spl_mid, spl_px.right - gap, spl_mid + 1}, line);
+	}
+	for (int32_t i = -1; i <= 1; ++i)
+	{
+		const int32_t x = spl_cx + i * step;
+		draw_list_fill_rounded_rect(p->rec, (ld_rect){x - half, spl_mid - half, x + half + 1, spl_mid + half + 1},
+		                            half + 1, dots);
+	}
 
 	timeline_paint(p, theme, font, icon_font);
 }
@@ -6088,11 +6160,15 @@ static void movie_view_update_controls(void)
 		               df_format(df_cs("{}"), (df_fmt_args){&sz_arg, 1}, dd_slice_of(sz_buf, sizeof sz_buf)));
 	}
 
-	df_text_copy(dd_slice_of(state.block.info_text_buf, sizeof state.block.info_text_buf), df_tt(DF_T_MOVIE_INFO));
+	df_text_copy(dd_slice_of(state.block.info_text_buf, sizeof state.block.info_text_buf),
+	             clips.len == 0 ? df_tt(DF_T_MOVIE_INFO) : df_string_empty());
 	if (mvs->load_problems > 0)
 	{
 		char sk_buf[256];
-		df_text_append(dd_slice_of(state.block.info_text_buf, sizeof state.block.info_text_buf), df_cs("\n\n"));
+		if (state.block.info_text_buf[0])
+		{
+			df_text_append(dd_slice_of(state.block.info_text_buf, sizeof state.block.info_text_buf), df_cs("\n\n"));
+		}
 		df_text_append(dd_slice_of(state.block.info_text_buf, sizeof state.block.info_text_buf),
 		               df_format_plural(DF_P_MOVIE_SKIPPED_LINES_FMT, mvs->load_problems, 0,
 		                                dd_slice_of(sk_buf, sizeof sk_buf)));
@@ -6114,7 +6190,10 @@ static void movie_view_update_controls(void)
 	if (missing > 0)
 	{
 		char ms_buf[256];
-		df_text_append(dd_slice_of(state.block.info_text_buf, sizeof state.block.info_text_buf), df_cs("\n\n"));
+		if (state.block.info_text_buf[0])
+		{
+			df_text_append(dd_slice_of(state.block.info_text_buf, sizeof state.block.info_text_buf), df_cs("\n\n"));
+		}
 		df_text_append(dd_slice_of(state.block.info_text_buf, sizeof state.block.info_text_buf),
 		               df_format_plural(DF_P_MOVIE_MISSING_FMT, missing, 0, dd_slice_of(ms_buf, sizeof ms_buf)));
 	}
@@ -6182,7 +6261,8 @@ static void movie_view_update_controls(void)
 	state.block.short_check.value = mvs->youtube_short ? 1 : 0;
 	state.block.stabilize_check.value = mvs->stabilize ? 1 : 0;
 	state.block.hold_slider.value = (double)mvs->hold_tenths;
-	snprintf(state.block.hold_value_buf, sizeof state.block.hold_value_buf, "%.1f s", (double)mvs->hold_tenths / 10.0);
+	const bool duration_changed = llround(state.block.hold_value.value * 10.0) != mvs->hold_tenths;
+	state.block.hold_value.value = (double)mvs->hold_tenths / 10.0;
 
 	if (!dd_string_eq(df_cs(state.block.text_edit_buf), df_cs(mvs->item_text)))
 	{
@@ -6197,18 +6277,40 @@ static void movie_view_update_controls(void)
 	if (ui_view_shown(&state.block.view))
 	{
 		ui_view* v = &state.block.view;
-		ui_show(v, ID_SHORTS_BUTTON, is_short && non_text > 1);
+		const bool editable = !state.progress.shown;
+		ui_enable(v, ID_SHORT_CHECK, editable);
+		ui_enable(v, ID_STABILIZE_CHECK, editable);
+		ui_enable(v, ID_HOLD_SLIDER, editable);
+		ui_enable(v, ID_HOLD_VALUE, editable);
+		ui_enable(v, ID_TEXT_EDIT, editable);
+		ui_enable(v, ID_TRIM_CANVAS, editable);
+		ui_enable(v, ID_SONG_CANVAS, editable);
+		ui_show(v, ID_INFO_PANEL, state.block.info_text_buf[0] != '\0');
+		ui_show(v, ID_SHORTS_BUTTON, is_short && non_text > 1 && df_frame_can_write_movies());
 		ui_enable(v, ID_SHORTS_BUTTON, df_movie_view_can_render_shorts());
 		ui_show(v, ID_CLIP_DIVIDER, has_clip);
 		ui_show(v, ID_CLIP_TITLE, has_clip);
 		ui_show(v, ID_CLIP_TEXT, has_clip);
 		ui_show(v, ID_TRIM_CANVAS, has_clip && !is_text);
 		ui_show(v, ID_SONG_CANVAS, has_clip && clip->is_audio && clip->songs > 1);
+		ui_show(v, ID_HOLD_LABEL, is_photo || is_text);
 		ui_show(v, ID_HOLD_ROW, is_photo || is_text);
 		ui_show(v, ID_TEXT_LABEL, has_clip);
 		ui_show(v, ID_TEXT_EDIT, has_clip);
 		ui_show(v, ID_STABILIZE_CHECK, is_video);
-		ui_update_view(v);
+		/* A probe can arrive while a length is half typed. Updating a number resets its edit buffer. */
+		if (duration_changed || !state.block.hold_value.editing)
+		{
+			ui_update_view(v);
+		}
+		else
+		{
+			ui_update(v, ID_INFO_TEXT);
+			ui_update(v, ID_OUTPUT_TEXT);
+			ui_update(v, ID_CLIP_TEXT);
+			movie_view_invalidate_controls();
+			movie_view_invalidate_canvas();
+		}
 	}
 }
 
@@ -6355,31 +6457,66 @@ static void movie_view_choose_song(int32_t song)
 	movie_view_changed(true);
 }
 
-static void movie_view_add_paths_at(dd_view_string paths, size_t at)
+static bool movie_view_apply_paths(dd_view_string paths, size_t at, bool seed)
 {
-	if (paths.len == 0)
+	if ((!seed && paths.len == 0) || state.progress.shown)
 	{
-		return;
+		return false;
 	}
 	df_movie_view_state* mvs = df_app_movie_view_state();
 	df_array clips;
 	df_array_init(&clips, sizeof(df_movie_clip));
 	for (size_t i = 0; i < paths.len; ++i)
 	{
-		df_movie_clip* slot = (df_movie_clip*)df_array_push(&clips);
-		if (slot)
+		if (!df_is_movie_source(df_files_file_type_from_name(paths.p[i])))
 		{
-			*slot = df_make_movie_clip(paths.p[i]);
+			continue;
 		}
+		df_movie_clip* slot = (df_movie_clip*)df_array_push(&clips);
+		dd_string path = {0};
+		const dd_status status = slot ? df_intern_checked(paths.p[i], &path) : DD_NO_MEMORY;
+		if (status != DD_OK)
+		{
+			df_array_free(&clips);
+			df_dialog_message(DF_ICON_ERROR, df_tt(DF_T_MOVIE_TITLE), dd_status_name(status), NULL, NULL);
+			return false;
+		}
+		*slot = df_make_movie_clip(path);
 	}
-	df_movie_project_insert_many(mvs->project, at, (df_movie_clip_view){(const df_movie_clip*)clips.p, clips.count});
+	if (!seed && clips.count == 0)
+	{
+		df_array_free(&clips);
+		return false;
+	}
+	movie_view_stop_playback();
+	const df_movie_clip_view batch = {(const df_movie_clip*)clips.p, clips.count};
+	const dd_status st = seed ? df_movie_project_reset(mvs->project, batch, (dd_string){0}, DF_MOVIE_KIND_MOVIE)
+	                          : df_movie_project_insert_many(mvs->project, at, batch);
 	df_array_free(&clips);
+	if (st != DD_OK)
+	{
+		df_dialog_message(DF_ICON_ERROR, df_tt(DF_T_MOVIE_TITLE), dd_status_name(st), NULL, NULL);
+		return false;
+	}
 
+	if (seed)
+	{
+		if (df_should_clear_movie_probe_retries_after_document_replace(true))
+		{
+			df_hash_clear(&state.probe_retries);
+		}
+		mvs->load_problems = 0;
+		df_movie_project_mark_seeded(mvs->project);
+		movie_view_seek(0.0);
+		return true;
+	}
 	timeline_reveal(df_movie_project_current(mvs->project));
 	movie_view_probe_clips();
 	movie_view_read_document();
 	movie_view_rewind_clip_player();
+	movie_view_show_focused_clip();
 	movie_view_changed(true);
+	return true;
 }
 
 /* ---- Clip and sound-file probing ----------------------------------------------------------------------------- */
@@ -6671,7 +6808,7 @@ static void movie_run_after_save(df_movie_after_save_kind kind, dd_string load_p
 	case DF_AFTER_SAVE_LOAD_PROJECT:
 		if (load_path.len > 0)
 		{
-			movie_view_load_project(load_path);
+			movie_view_load_project(load_path, true);
 		}
 		break;
 	}
@@ -6723,17 +6860,26 @@ static void load_project_done_ui(void* block)
 			                                 dd_slice_of(msg_buf, sizeof msg_buf));
 			df_dialog_message(DF_ICON_ERROR, df_tt(DF_T_MOVIE_TITLE), msg, NULL, NULL);
 		}
+		else if (p->revision != df_movie_project_edit_revision(df_app_movie_view_state()->project))
+		{
+			movie_view_load_project(p->path, false);
+		}
 		else
 		{
 			df_movie_view_state* mvs = df_app_movie_view_state();
+			const df_movie_clip_view clips = {(const df_movie_clip*)p->loaded.clips.p, p->loaded.clips.count};
+			const dd_status st = df_movie_project_reset(mvs->project, clips, p->path, p->loaded.kind);
+			if (st != DD_OK)
+			{
+				movie_report_project_io_not_started(DF_T_MOVIE_OPEN_FAILED_FMT, p->path, st);
+				df_load_project_payload_release(p);
+				return;
+			}
 			if (df_should_retire_movie_sources_after_project_change(true))
 			{
 				movie_view_stop_playback();
 				movie_view_retire_source_state();
 			}
-			df_movie_project_reset(mvs->project,
-			                       (df_movie_clip_view){(const df_movie_clip*)p->loaded.clips.p, p->loaded.clips.count},
-			                       p->path, p->loaded.kind);
 			mvs->load_problems = (int32_t)p->loaded.problems.count;
 			if (df_should_clear_movie_probe_retries_after_document_replace(true))
 			{
@@ -6747,6 +6893,7 @@ static void load_project_done_ui(void* block)
 				movie_view_rewind_clip_player();
 			}
 			movie_view_seek(0.0);
+			movie_view_show_focused_clip();
 			movie_view_changed(true);
 		}
 	}
@@ -6772,7 +6919,8 @@ static void load_project_worker(void* block)
 		{
 			uint8_t* buf = (uint8_t*)dd_arena_alloc(&scratch, (size_t)fsize, 1);
 			size_t done = 0;
-			if (buf && sys_file_read_at(&f, 0, dd_slice_u8_make(buf, (size_t)fsize), &done, &err) == DD_OK && done > 0)
+			if (buf && sys_file_read_at(&f, 0, dd_slice_u8_make(buf, (size_t)fsize), &done, &err) == DD_OK &&
+			    done == fsize)
 			{
 				const dd_string text = dd_string_make(buf, done);
 				if (df_read_dfv(text, sys_path_folder(p->path), &p->loaded) == DD_OK)
@@ -6789,13 +6937,13 @@ static void load_project_worker(void* block)
 	(void)df_ui_post_owned(load_project_done_ui, p, df_load_project_payload_release);
 }
 
-static void movie_view_load_project(dd_string path)
+static void movie_view_load_project(dd_string path, bool confirmed)
 {
-	if (state.project_io_active)
+	if (state.project_io_active || state.progress.shown)
 	{
 		return;
 	}
-	if (!movie_view_confirm_save_or_discard(DF_AFTER_SAVE_LOAD_PROJECT, path))
+	if (!confirmed && !movie_view_confirm_save_or_discard(DF_AFTER_SAVE_LOAD_PROJECT, df_intern(path)))
 	{
 		return;
 	}
@@ -6898,6 +7046,13 @@ static void save_project_worker(void* block)
 static void save_project_start_to(dd_string path)
 {
 	df_movie_view_state* mvs = df_app_movie_view_state();
+	if (df_movie_output_names_a_clip(df_movie_project_clips(mvs->project), path))
+	{
+		state.after_save_kind = DF_AFTER_SAVE_NONE;
+		state.after_save_load_path = (dd_string){0};
+		df_dialog_message(DF_ICON_ERROR, df_tt(DF_T_MOVIE_TITLE), df_tt(DF_T_MOVIE_ERROR_OUTPUT_IS_SOURCE), NULL, NULL);
+		return;
+	}
 	df_save_project_payload* p = (df_save_project_payload*)dd_alloc(df_alloc(), sizeof *p);
 	if (!p)
 	{
@@ -7104,7 +7259,7 @@ static void relink_worker(void* block)
 
 static void relink_start_in_folder(dd_string folder)
 {
-	if (folder.len == 0 || state.project_io_active)
+	if (folder.len == 0 || state.project_io_active || state.progress.shown)
 	{
 		return;
 	}
@@ -7185,10 +7340,42 @@ static void render_progress_ui(dd_view_u8 payload)
 	df_frame_invalidate_view(DF_VIEW_INVALID_STATUS);
 }
 
+/* Paths are interned, but the project's text arena can disappear before a cancelled worker stops. */
+static dd_status movie_render_snapshot(df_movie_clip_view clips, bool shorts, dd_arena* arena, df_movie_clip_view* out)
+{
+	dd_arena_init_growable(arena, df_alloc(), 4096);
+	df_movie_clip* copy = dd_arena_array(arena, clips.len, sizeof *copy, _Alignof(df_movie_clip));
+	if (copy == NULL)
+	{
+		return DD_NO_MEMORY;
+	}
+	size_t count = 0;
+	for (size_t i = 0; i < clips.len; ++i)
+	{
+		if (shorts && clips.p[i].is_text)
+		{
+			continue;
+		}
+		copy[count] = clips.p[i];
+		if (copy[count].text.len > 0)
+		{
+			copy[count].text = dd_arena_string(arena, clips.p[i].text);
+			if (copy[count].text.p == NULL)
+			{
+				return DD_NO_MEMORY;
+			}
+		}
+		++count;
+	}
+	*out = (df_movie_clip_view){copy, count};
+	return DD_OK;
+}
+
 typedef struct df_render_worker_payload
 {
 	size_t generation;
-	df_array clips; /* df_movie_clip */
+	dd_arena arena;
+	df_movie_clip_view clips;
 	df_movie_output output;
 	df_movie_kind kind;
 	dd_string path;
@@ -7215,7 +7402,7 @@ static void df_render_worker_payload_release(void* block)
 {
 	df_render_worker_payload* p = (df_render_worker_payload*)block;
 	movie_render_control_ref_drop(&p->control);
-	df_array_free(&p->clips);
+	dd_arena_free(&p->arena);
 	dd_free(df_alloc(), p, sizeof *p);
 }
 
@@ -7260,7 +7447,7 @@ static void render_movie_worker(void* block)
 	df_render_worker_payload* p = (df_render_worker_payload*)block;
 
 	const df_movie_render_request req = {
-		.clips = {(const df_movie_clip*)p->clips.p, p->clips.count},
+		.clips = p->clips,
 		.output = p->output,
 		.kind = p->kind,
 		.path = p->path,
@@ -7311,11 +7498,9 @@ static void render_movie_start_to(dd_string path)
 		return;
 	}
 	memset(p, 0, sizeof *p);
-	df_array_init(&p->clips, sizeof(df_movie_clip));
-	if (clips.len > 0 &&
-	    df_array_append(&p->clips, (dd_view_u8){(const uint8_t*)clips.p, clips.len * sizeof(df_movie_clip)}) != DD_OK)
+	if (movie_render_snapshot(clips, false, &p->arena, &p->clips) != DD_OK)
 	{
-		df_array_free(&p->clips);
+		dd_arena_free(&p->arena);
 		movie_render_control_ref_drop(&ctrl);
 		dd_free(df_alloc(), p, sizeof *p);
 		movie_render_not_started(DD_NO_MEMORY);
@@ -7334,6 +7519,7 @@ static void render_movie_start_to(dd_string path)
 	state.render_control = ctrl;
 	state.progress = (df_view_progress){.done = 0, .total = 100, .shown = true};
 	df_text_copy(dd_slice_of(state.status, sizeof state.status), df_tt(DF_T_MOVIE_RENDERING));
+	movie_view_update_controls();
 	df_frame_invalidate_view(DF_VIEW_INVALID_STATUS | DF_VIEW_INVALID_COMMAND_STATE | DF_VIEW_INVALID_APP_LAYOUT);
 
 	const dd_status st = df_async_post_owned(DF_QUEUE_WORK, render_movie_worker, p, df_render_worker_payload_release);
@@ -7347,7 +7533,8 @@ static void render_movie_start_to(dd_string path)
 typedef struct df_shorts_worker_payload
 {
 	size_t generation;
-	df_array items; /* df_movie_clip */
+	dd_arena arena;
+	df_movie_clip_view items;
 	dd_string folder;
 	uint32_t cancel_gen;
 	int32_t last_percent;
@@ -7378,7 +7565,7 @@ static void df_shorts_worker_payload_release(void* block)
 {
 	df_shorts_worker_payload* p = (df_shorts_worker_payload*)block;
 	df_movie_shorts_result_free(&p->result);
-	df_array_free(&p->items);
+	dd_arena_free(&p->arena);
 	dd_free(df_alloc(), p, sizeof *p);
 }
 
@@ -7397,7 +7584,7 @@ static void render_shorts_done_ui(void* block)
 		memset(&state.progress, 0, sizeof state.progress);
 		movie_render_control_ref_drop(&state.render_control);
 
-		if (!p->result.last.cancelled && p->result.failed_name[0] == '\0')
+		if (p->result.last.ok)
 		{
 			df_format_plural(DF_P_MOVIE_RENDERED_SHORTS_FMT, (int64_t)p->result.made.count, 0,
 			                 dd_slice_of(state.status, sizeof state.status));
@@ -7413,6 +7600,12 @@ static void render_shorts_done_ui(void* block)
 			{
 				df_text_copy(dd_slice_of(state.status, sizeof state.status), df_tt(DF_T_MOVIE_RENDER_CANCELLED));
 			}
+		}
+		else if (p->result.failed_name[0] == '\0')
+		{
+			df_format1(df_tt(DF_T_MOVIE_RENDER_FAILED_FMT),
+			           movie_render_reason(p->result.last.reason, p->result.last.message),
+			           dd_slice_of(state.status, sizeof state.status));
 		}
 		else
 		{
@@ -7432,8 +7625,8 @@ static void render_shorts_worker(void* block)
 {
 	df_shorts_worker_payload* p = (df_shorts_worker_payload*)block;
 
-	p->result = df_render_movie_shorts((df_movie_clip_view){(const df_movie_clip*)p->items.p, p->items.count},
-	                                   p->folder, render_shorts_progress_cb, p, &state.render_cancel, p->cancel_gen);
+	p->result = df_render_movie_shorts(p->items, p->folder, render_shorts_progress_cb, p, &state.render_cancel,
+	                                   p->cancel_gen);
 
 	/* Refused, the result is released: the UI cannot take it. */
 	(void)df_ui_post_owned(render_shorts_done_ui, p, df_shorts_worker_payload_release);
@@ -7455,22 +7648,12 @@ static void render_shorts_start_in_folder(dd_string folder)
 	}
 	memset(p, 0, sizeof *p);
 	df_movie_shorts_result_init(&p->result);
-	df_array_init(&p->items, sizeof(df_movie_clip));
-
 	const df_movie_clip_view clips = df_movie_project_clips(df_app_movie_view_state()->project);
-	for (size_t i = 0; i < clips.len; ++i)
+	if (movie_render_snapshot(clips, true, &p->arena, &p->items) != DD_OK)
 	{
-		if (!clips.p[i].is_text)
-		{
-			df_movie_clip* slot = (df_movie_clip*)df_array_push(&p->items);
-			if (!slot)
-			{
-				df_shorts_worker_payload_release(p);
-				movie_render_not_started(DD_NO_MEMORY);
-				return;
-			}
-			*slot = clips.p[i];
-		}
+		df_shorts_worker_payload_release(p);
+		movie_render_not_started(DD_NO_MEMORY);
+		return;
 	}
 
 	/* Each Short renders with a control of its own, and a Cancel reaches the run through render_cancel. */
@@ -7480,7 +7663,7 @@ static void render_shorts_start_in_folder(dd_string folder)
 	p->last_percent = -1;
 
 	state.progress = (df_view_progress){.done = 0, .total = 100, .shown = true};
-	const df_fmt_arg args[2] = {df_arg_int(1), df_arg_int((int64_t)p->items.count)};
+	const df_fmt_arg args[2] = {df_arg_int(1), df_arg_int((int64_t)p->items.len)};
 	df_format(df_tt(DF_T_MOVIE_RENDERING_SHORTS_FMT), (df_fmt_args){args, 2},
 	          dd_slice_of(state.status, sizeof state.status));
 	movie_view_update_controls();
@@ -7525,7 +7708,10 @@ static void save_or_discard_dialog_cb(void* ctx, uint32_t button)
 	{
 		state.after_save_kind = DF_AFTER_SAVE_NONE;
 		state.after_save_load_path = (dd_string){0};
-		movie_view_discard_timeline();
+		if (after != DF_AFTER_SAVE_LOAD_PROJECT)
+		{
+			movie_view_discard_timeline();
+		}
 		movie_run_after_save(after, load_path);
 	}
 	else
@@ -7548,7 +7734,7 @@ static bool movie_view_confirm_save_or_discard(df_movie_after_save_kind after_ki
 		.icon = DF_ICON_VIDEO,
 		.text = df_tt(DF_T_MOVIE_UNSAVED_PROMPT),
 		.buttons = {DF_DIALOG_CUSTOM1, DF_DIALOG_CUSTOM2, DF_DIALOG_CANCEL, 0},
-		.button_text = {df_tt(DF_T_COMMAND_MOVIE_SAVE), df_tt(DF_T_BUTTON_KEEP_RUNNING), {0}},
+		.button_text = {df_tt(DF_T_COMMAND_MOVIE_SAVE), df_tt(DF_T_CLOSE_WITHOUT_SAVING), {0}},
 		.default_button = DF_DIALOG_CUSTOM1,
 	};
 	df_dialog_show(&spec, save_or_discard_dialog_cb, NULL);
@@ -7597,21 +7783,6 @@ static bool movie_view_confirm_render_cancel(df_movie_after_save_kind after_kind
 
 /* ---- View ops & event callback ------------------------------------------------------------------------------- */
 
-static void movie_view_seed_from(dd_view_string paths)
-{
-	df_movie_view_state* mvs = df_app_movie_view_state();
-	if (df_should_clear_movie_probe_retries_after_document_replace(true))
-	{
-		df_hash_clear(&state.probe_retries);
-	}
-	df_movie_project_reset(mvs->project, (df_movie_clip_view){NULL, 0}, (dd_string){0}, DF_MOVIE_KIND_MOVIE);
-	mvs->load_problems = 0;
-	movie_view_add_paths_at(paths, 0);
-	df_movie_project_mark_seeded(mvs->project);
-	timeline_reveal(0);
-	movie_view_seek(0.0);
-}
-
 static ui_view* ops_view(void)
 {
 	return &state.block.view;
@@ -7629,20 +7800,17 @@ static void ops_activate(df_view_state* s, ld_size extent)
 	const dd_view_string sel_view = {(const dd_string*)sel_paths.p, sel_paths.count};
 	const dd_view_string built_view = {(const dd_string*)mvs->built_from.p, mvs->built_from.count};
 
-	if (df_decide_movie_entry(mvs->project, sel_view, built_view) == DF_MOVIE_ENTRY_SEED)
+	if (df_decide_movie_entry(mvs->project, sel_view, built_view) == DF_MOVIE_ENTRY_SEED &&
+	    movie_view_apply_paths(sel_view, 0, true))
 	{
-		movie_view_seed_from(sel_view);
-		df_array_clear(&mvs->built_from);
-		if (sel_paths.count > 0)
-		{
-			df_array_append(&mvs->built_from, df_array_bytes(&sel_paths));
-		}
-	}
-	else
-	{
-		movie_view_probe_clips();
+		df_array_free(&mvs->built_from);
+		mvs->built_from = sel_paths;
+		sel_paths = (df_array){0};
+		timeline_reveal(0);
+		movie_view_rewind_clip_player();
 	}
 	df_array_free(&sel_paths);
+	movie_view_probe_clips();
 
 	movie_view_read_document();
 	movie_view_changed(true);
@@ -7666,7 +7834,7 @@ static void ops_refresh(df_view_state* s)
 {
 	(void)s;
 	movie_view_invalidate_canvas();
-	movie_view_invalidate_controls();
+	movie_view_update_controls();
 }
 
 static bool ops_can_exit(df_view_state* s)
@@ -7706,14 +7874,9 @@ static void ops_exit(df_view_state* s)
 	{
 		return;
 	}
-	const bool had_unsaved = df_movie_view_has_unsaved_changes();
 	if (!movie_view_confirm_save_or_discard(DF_AFTER_SAVE_EXIT_VIEW, (dd_string){0}))
 	{
 		return;
-	}
-	if (had_unsaved)
-	{
-		movie_view_discard_timeline();
 	}
 	df_view_state_set_view_mode(s, DF_VIEW_TYPE_ITEMS);
 }
@@ -7759,34 +7922,10 @@ static df_view_progress ops_progress(df_view_state* s)
 static bool ops_drop_paths(df_view_state* s, dd_view_string paths, ld_pointf at)
 {
 	(void)s;
-	if (state.progress.shown)
-	{
-		return true;
-	}
-	df_array media;
-	df_array_init(&media, sizeof(dd_string));
-	for (size_t i = 0; i < paths.len; ++i)
-	{
-		if (df_is_movie_source(df_files_file_type_from_name(paths.p[i])))
-		{
-			dd_string* slot = (dd_string*)df_array_push(&media);
-			if (slot)
-			{
-				*slot = df_intern(paths.p[i]);
-			}
-		}
-	}
-	if (media.count == 0)
-	{
-		df_array_free(&media);
-		return false;
-	}
 	const bool over_strip = rectf_contains(state.timeline_bounds, at);
 	const size_t insert_at = over_strip ? (size_t)timeline_drop_index(at)
 	                                    : df_movie_project_size(df_app_movie_view_state()->project);
-	movie_view_add_paths_at((dd_view_string){(const dd_string*)media.p, media.count}, insert_at);
-	df_array_free(&media);
-	return true;
+	return movie_view_apply_paths(paths, insert_at, false);
 }
 
 static const df_view_bars* ops_bars(df_view_state* s)
@@ -7833,12 +7972,11 @@ static bool ops_key_down(df_view_state* s, uint16_t key, uint16_t mods)
 	const df_movie_project* project = mvs->project;
 	const bool primary = (mods & UI_MOD_CTRL) != 0;
 	const bool shift = (mods & UI_MOD_SHIFT) != 0;
-	const bool editable = !state.progress.shown;
-
 	if (key == UI_KEY_SPACE && primary && !shift)
 	{
 		if (project != NULL && !df_movie_project_is_empty(project))
 		{
+			movie_view_stop_playback();
 			movie_view_select_clip(df_movie_project_current(project), false, true);
 		}
 		return true;
@@ -7850,10 +7988,7 @@ static bool ops_key_down(df_view_state* s, uint16_t key, uint16_t mods)
 	}
 	if (key == UI_KEY_DELETE)
 	{
-		if (editable)
-		{
-			df_movie_view_remove_current();
-		}
+		df_movie_view_remove_current();
 		return true;
 	}
 	if ((key == UI_KEY_LEFT || key == UI_KEY_RIGHT) && !primary && !shift && (mods & UI_MOD_ALT) == 0)
@@ -7893,6 +8028,7 @@ static bool ops_key_down(df_view_state* s, uint16_t key, uint16_t mods)
 		}
 		if (to >= 0)
 		{
+			movie_view_stop_playback();
 			if (primary && !shift)
 			{
 				movie_view_set_focus((size_t)to);
@@ -7906,18 +8042,54 @@ static bool ops_key_down(df_view_state* s, uint16_t key, uint16_t mods)
 	}
 	if (key == 'Z' && primary)
 	{
-		if (editable)
-		{
-			df_movie_view_undo();
-		}
+		df_movie_view_undo();
 		return true;
 	}
 	return false;
 }
 
+static void movie_view_move_selection(size_t to)
+{
+	if (state.progress.shown)
+	{
+		return;
+	}
+	df_movie_project* project = df_app_movie_view_state()->project;
+	const uint64_t before = df_movie_project_edit_revision(project);
+	const dd_status st = df_movie_project_move_selection(project, to);
+	if (st != DD_OK)
+	{
+		df_dialog_message(DF_ICON_ERROR, df_tt(DF_T_MOVIE_TITLE), dd_status_name(st), NULL, NULL);
+		return;
+	}
+	if (before != df_movie_project_edit_revision(project))
+	{
+		movie_view_stop_playback();
+		timeline_reveal(df_movie_project_current(project));
+		movie_view_read_document();
+		movie_view_rewind_clip_player();
+		movie_view_show_focused_clip();
+		movie_view_changed(true);
+	}
+}
+
 static uint32_t handle_main_canvas_pointer(const ui_input* in)
 {
 	const ld_pointf at = in->at;
+	if (in->kind == UI_IN_POINTER_MOVE || in->kind == UI_IN_POINTER_LEAVE || in->kind == UI_IN_CAPTURE_LOST ||
+	    in->kind == UI_IN_POINTER_UP)
+	{
+		const bool hot = (in->kind == UI_IN_POINTER_MOVE || in->kind == UI_IN_POINTER_UP) &&
+		                 rectf_contains(state.splitter_bounds, at);
+		if (state.splitter_hot != hot)
+		{
+			state.splitter_hot = hot;
+			movie_view_invalidate_canvas();
+		}
+		state.block.movie_canvas.cursor = hot || (state.splitter_tracking && in->kind == UI_IN_POINTER_MOVE)
+		                                      ? UI_CURSOR_SIZE_V
+		                                      : UI_CURSOR_ARROW;
+	}
 	if (in->kind == UI_IN_WHEEL)
 	{
 		if (rectf_contains(state.timeline_bounds, at))
@@ -8096,9 +8268,7 @@ static uint32_t handle_main_canvas_pointer(const ui_input* in)
 		{
 			if (in->kind == UI_IN_POINTER_UP && timeline_is_dragging())
 			{
-				df_movie_project_move_selection(df_app_movie_view_state()->project, (size_t)state.drag_to);
-				timeline_reveal(df_movie_project_current(df_app_movie_view_state()->project));
-				movie_view_changed(true);
+				movie_view_move_selection((size_t)state.drag_to);
 			}
 			else if (in->kind == UI_IN_POINTER_UP && state.timeline_collapse_on_release &&
 			         state.timeline_pressed_index >= 0)
@@ -8293,26 +8463,29 @@ static uint32_t handle_movie_posted(const ui_posted* posted)
 	{
 		df_array paths;
 		df_array_init(&paths, sizeof(dd_string));
+		const dd_status st = df_array_reserve(&paths, blk->items.count);
+		if (st != DD_OK)
+		{
+			df_dialog_message(DF_ICON_ERROR, df_tt(DF_T_MOVIE_TITLE), dd_status_name(st), NULL, NULL);
+			return UI_DONE;
+		}
 		for (uint32_t i = 0; i < blk->items.count; ++i)
 		{
 			const dd_string p = pf_paths_at(blk, i);
 			if (p.len > 0)
 			{
 				dd_string* slot = (dd_string*)df_array_push(&paths);
-				if (slot)
-				{
-					*slot = df_intern(p);
-				}
+				*slot = p;
 			}
 		}
-		movie_view_add_paths_at((dd_view_string){(const dd_string*)paths.p, paths.count},
-		                        df_movie_project_size(df_app_movie_view_state()->project));
+		movie_view_apply_paths((dd_view_string){(const dd_string*)paths.p, paths.count},
+		                       df_movie_project_size(df_app_movie_view_state()->project), false);
 		df_array_free(&paths);
 		return UI_DONE;
 	}
 	if (posted->token == DF_MOVIE_DLG_OPEN_PROJECT)
 	{
-		movie_view_load_project(first);
+		movie_view_load_project(first, false);
 		return UI_DONE;
 	}
 	if (posted->token == DF_MOVIE_DLG_SAVE_PROJECT)
@@ -8340,13 +8513,23 @@ static uint32_t handle_movie_posted(const ui_posted* posted)
 
 static uint32_t movie_view_fn(void* app, ui_view* view, const ui_event* e, ui_reply* reply)
 {
+	if (df_frame_task_event(view, e, DF_VIEW_TYPE_MOVIE))
+	{
+		return UI_DONE;
+	}
 	(void)app;
 	(void)view;
+	if (state.progress.shown && (e->type == UI_EV_CHANGE || e->type == UI_EV_TOGGLE || e->type == UI_EV_COMMIT ||
+	                             (e->type == UI_EV_POINTER && (e->id == ID_TRIM_CANVAS || e->id == ID_SONG_CANVAS))))
+	{
+		return UI_DONE;
+	}
 
 	switch ((ui_event_type)e->type)
 	{
 	case UI_EV_OPENED:
-		state.block.movie_canvas.wants = UI_CANVAS_POINTER | UI_CANVAS_WHEEL | UI_CANVAS_STEP | UI_CANVAS_SNAPSHOT;
+		state.block.movie_canvas.wants = UI_CANVAS_POINTER | UI_CANVAS_HOVER | UI_CANVAS_WHEEL | UI_CANVAS_STEP |
+		                                 UI_CANVAS_SNAPSHOT;
 		state.block.trim_canvas.wants = UI_CANVAS_POINTER;
 		state.block.song_canvas.wants = UI_CANVAS_POINTER;
 		return UI_DONE;
@@ -8425,9 +8608,10 @@ static uint32_t movie_view_fn(void* app, ui_view* view, const ui_event* e, ui_re
 		return UI_DEFAULT;
 
 	case UI_EV_CHANGE:
-		if (e->id == ID_HOLD_SLIDER)
+		if (e->id == ID_HOLD_SLIDER || e->id == ID_HOLD_VALUE)
 		{
-			df_app_movie_view_state()->hold_tenths = df_clamp_i32((int32_t)llround(e->in.number), 1, 600);
+			const double tenths = e->id == ID_HOLD_VALUE ? e->in.number * 10.0 : e->in.number;
+			df_app_movie_view_state()->hold_tenths = df_clamp_i32((int32_t)llround(tenths), 1, 600);
 			movie_view_hold_changed(DF_MOVIE_EDIT_HOLD);
 			return UI_DONE;
 		}
@@ -8441,7 +8625,7 @@ static uint32_t movie_view_fn(void* app, ui_view* view, const ui_event* e, ui_re
 		return UI_DEFAULT;
 
 	case UI_EV_COMMIT:
-		if (e->id == ID_HOLD_SLIDER)
+		if (e->id == ID_HOLD_SLIDER || e->id == ID_HOLD_VALUE)
 		{
 			df_movie_project_end_edit_group(df_app_movie_view_state()->project);
 			return UI_DONE;
@@ -8483,9 +8667,8 @@ static uint32_t movie_view_fn(void* app, ui_view* view, const ui_event* e, ui_re
 				movie_view_invalidate_canvas();
 				return UI_DONE;
 			}
-			return df_frame_common_event(view, e, reply);
 		}
-		return UI_DEFAULT;
+		return df_frame_common_event(view, e, reply);
 
 	case UI_Q_DROP:
 		if (e->id == ID_MOVIE_CANVAS)
@@ -8499,7 +8682,8 @@ static uint32_t movie_view_fn(void* app, ui_view* view, const ui_event* e, ui_re
 					break;
 				}
 			}
-			const bool over_strip = !state.progress.shown && rectf_contains(state.timeline_bounds, e->in.drop.at);
+			const bool accepted = any && !state.progress.shown;
+			const bool over_strip = accepted && rectf_contains(state.timeline_bounds, e->in.drop.at);
 			if (over_strip)
 			{
 				state.has_external_drop = true;
@@ -8511,7 +8695,7 @@ static uint32_t movie_view_fn(void* app, ui_view* view, const ui_event* e, ui_re
 				state.has_external_drop = false;
 				movie_view_invalidate_canvas();
 			}
-			ui_reply_effect(reply, any ? UI_EFFECT_COPY : UI_EFFECT_NONE);
+			ui_reply_effect(reply, accepted ? UI_EFFECT_COPY : UI_EFFECT_NONE);
 			return UI_ANSWERED;
 		}
 		return UI_DEFAULT;
@@ -8630,17 +8814,26 @@ const df_view_ops df_view_movie_ops = {
 	.key_down = ops_key_down,
 };
 
+void df_movie_view_focus_timeline(void)
+{
+	ui_focus(&state.block.view, ID_MOVIE_CANVAS);
+}
+
 void df_movie_view_add_items(const df_item_set* items)
 {
 	df_array paths;
 	movie_collect_media_paths(items, &paths);
-	movie_view_add_paths_at((dd_view_string){(const dd_string*)paths.p, paths.count},
-	                        df_movie_project_size(df_app_movie_view_state()->project));
+	movie_view_apply_paths((dd_view_string){(const dd_string*)paths.p, paths.count},
+	                       df_movie_project_size(df_app_movie_view_state()->project), false);
 	df_array_free(&paths);
 }
 
 void df_movie_view_add_files(void)
 {
+	if (state.progress.shown)
+	{
+		return;
+	}
 	char pat_buf[DF_MESSAGE_CAP];
 	const dd_string pats = movie_source_patterns(dd_slice_of(pat_buf, sizeof pat_buf));
 	const pf_file_filter filters[1] = {{df_tt(DF_T_MOVIE_MEDIA_FILES), pats}};
@@ -8659,11 +8852,20 @@ void df_movie_view_add_files(void)
 
 void df_movie_view_add_text_screen(void)
 {
+	if (state.progress.shown)
+	{
+		return;
+	}
 	df_movie_view_state* mvs = df_app_movie_view_state();
 	const size_t at = df_movie_project_is_empty(mvs->project) ? 0 : df_movie_project_current(mvs->project) + 1;
 	movie_view_stop_playback();
 	const df_movie_clip scr = df_make_movie_text((dd_string){0}, DF_MOVIE_SCREEN_SECONDS);
-	df_movie_project_insert(mvs->project, at, &scr);
+	const dd_status st = df_movie_project_insert(mvs->project, at, &scr);
+	if (st != DD_OK)
+	{
+		df_dialog_message(DF_ICON_ERROR, df_tt(DF_T_MOVIE_TITLE), dd_status_name(st), NULL, NULL);
+		return;
+	}
 	timeline_reveal(df_movie_project_current(mvs->project));
 	movie_view_read_document();
 	movie_view_rewind_clip_player();
@@ -8678,14 +8880,21 @@ void df_movie_view_add_text_screen(void)
 void df_movie_view_remove_current(void)
 {
 	df_movie_view_state* mvs = df_app_movie_view_state();
-	if (df_movie_project_is_empty(mvs->project))
+	if (state.progress.shown || df_movie_project_is_empty(mvs->project))
 	{
 		return;
 	}
 	movie_view_stop_playback();
-	df_movie_project_remove_selection(mvs->project);
+	const dd_status st = df_movie_project_remove_selection(mvs->project);
+	if (st != DD_OK)
+	{
+		df_dialog_message(DF_ICON_ERROR, df_tt(DF_T_MOVIE_TITLE), dd_status_name(st), NULL, NULL);
+		return;
+	}
+	timeline_reveal(df_movie_project_current(mvs->project));
 	movie_view_read_document();
 	movie_view_rewind_clip_player();
+	movie_view_show_focused_clip();
 	movie_view_changed(true);
 }
 
@@ -8697,28 +8906,32 @@ void df_movie_view_select_all(void)
 
 void df_movie_view_send_selection_to_end(void)
 {
-	df_movie_project* project = df_app_movie_view_state()->project;
-	df_movie_project_move_selection(project, df_movie_project_size(project));
-	timeline_reveal(df_movie_project_current(project));
-	movie_view_changed(true);
+	movie_view_move_selection(df_movie_project_size(df_app_movie_view_state()->project));
 }
 
 void df_movie_view_undo(void)
 {
 	df_movie_view_state* mvs = df_app_movie_view_state();
-	if (!df_movie_project_can_undo(mvs->project))
+	if (state.progress.shown || !df_movie_project_can_undo(mvs->project))
 	{
 		return;
 	}
 	movie_view_stop_playback();
 	df_movie_project_undo(mvs->project);
+	timeline_reveal(df_movie_project_current(mvs->project));
 	movie_view_probe_clips();
 	movie_view_read_document();
+	movie_view_rewind_clip_player();
+	movie_view_show_focused_clip();
 	movie_view_changed(true);
 }
 
 void df_movie_view_open_project(void)
 {
+	if (state.progress.shown || state.project_io_active)
+	{
+		return;
+	}
 	pf_file_filter filters[1];
 	char pat_buf[16];
 	df_movie_project_filters(filters, pat_buf);
@@ -8741,7 +8954,7 @@ void df_movie_view_save_project(void)
 
 void df_movie_view_relink_missing(void)
 {
-	if (!df_movie_view_has_missing_clips() || state.project_io_active)
+	if (state.progress.shown || state.project_io_active || !df_movie_view_has_missing_clips())
 	{
 		return;
 	}
@@ -8865,7 +9078,8 @@ bool df_movie_view_can_undo(void)
 
 bool df_movie_view_can_render(void)
 {
-	return df_movie_project_is_ready_to_render(df_app_movie_view_state()->project) && !state.progress.shown;
+	return !state.project_io_active && !state.progress.shown &&
+	       df_movie_project_is_ready_to_render(df_app_movie_view_state()->project);
 }
 
 bool df_movie_view_can_render_shorts(void)

@@ -3739,8 +3739,8 @@ msgstr "已渲染 {}。"
 msgid "Rendering was canceled. Nothing was written."
 msgstr "渲染已取消。未写入任何内容。"
 
-msgid "YouTube Short: upright, three minutes at most"
-msgstr "YouTube Shorts：竖屏，最长三分钟"
+msgid "YouTube Short (9:16, max 3 min)"
+msgstr "YouTube Shorts（9:16，最长 3 分钟）"
 
 msgid "Its items run {}, so it fades out at three minutes."
 msgstr "其项目时长为 {}，因此会在三分钟处淡出。"
@@ -4347,11 +4347,11 @@ msgstr "这张照片中没有找到人脸。"
 msgid "This picture has more than one face. Point at the one to name."
 msgstr "这张照片中有多张人脸。请指向要命名的那一张。"
 
-msgid "The faces found in {} will be removed and face search turned off. Names in your files are kept."
-msgstr "将删除在 {} 中找到的人脸，并关闭人脸搜索。文件中的名字会保留。"
+msgid "Face search could not start and is now off."
+msgstr "人脸搜索无法启动，现已关闭。"
 
-msgid "The faces found in your pictures will be removed and face search turned off. Names in your files are kept."
-msgstr "将删除在您的图片中找到的人脸，并关闭人脸搜索。文件中的名字会保留。"
+msgid "Face search will turn off and its results for all photos and videos will be deleted. Names in your files are kept."
+msgstr "将关闭人脸搜索并删除所有照片和视频的人脸搜索结果。文件中的名字会保留。"
 
 msgid "1 face"
 msgid_plural "{count} faces"
@@ -4603,6 +4603,11 @@ msgid_plural "{count} hours"
 msgstr[0] "1 小时"
 msgstr[1] "{count} 小时"
 
+msgid "{count} item selected"
+msgid_plural "{count} items selected"
+msgstr[0] "已选择 {count} 项"
+msgstr[1] "已选择 {count} 项"
+
 msgid "1 face selected"
 msgid_plural "{count} faces selected"
 msgstr[0] "已选择 1 张人脸"
@@ -4804,3 +4809,42 @@ msgstr "没有匹配的应用程序或工具。"
 
 msgid "The copy or move was canceled."
 msgstr "已取消复制或移动操作。"
+
+msgid "Drives"
+msgstr "驱动器"
+
+msgid "Ratings"
+msgstr "评分"
+
+msgid "Labels"
+msgstr "标签"
+
+msgid "Search folders or enter a path"
+msgstr "搜索文件夹或输入路径"
+
+msgid "Search apps and tools"
+msgstr "搜索应用和工具"
+
+msgid "Copy to"
+msgstr "复制到"
+
+msgid "Move to"
+msgstr "移至"
+
+msgid "Conflict - skipped"
+msgstr "冲突 - 已跳过"
+
+msgid "Run applies all planned actions, not just selected rows."
+msgstr "运行将应用所有计划的操作，而不仅仅是选定的行。"
+
+msgid "Import history does not check that the destination still exists."
+msgstr "导入历史记录不会检查目标位置是否仍然存在。"
+
+msgid "Scan incomplete. Could not list '{}'. Check the folder and analyze again."
+msgstr "扫描未完成。无法列出 '{}'。请检查文件夹并重新分析。"
+
+msgid "Could not safely undo the sidecar copy. Check '{}'."
+msgstr "无法安全撤销附属文件的副本。请检查 '{}'。"
+
+msgid "File moved. Could not remove the original sidecar '{}'."
+msgstr "文件已移动。无法删除原始附属文件 '{}'。"

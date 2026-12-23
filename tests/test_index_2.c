@@ -7335,7 +7335,9 @@ static void should_hold_thumbnail_scans_until_the_database_answers(dd_test* t)
 	r2->item_key = renamed.key;
 	r2->path = df_intern(df_cs("c:\\before-rename.jpg"));
 	r2->generation = renamed_generation;
+	df_async_refuse_ui_for_tests(true);
 	df_index_state_publish_thumbnails(&index, &results, false);
+	df_async_refuse_ui_for_tests(false);
 	(void)df_async_drain(1024);
 
 	df_expect_bool_eq(t, false, (item.thumbnail_state & DF_THUMBNAIL_DB_QUERY_IN_FLIGHT) != 0,
@@ -7363,6 +7365,50 @@ static void should_hold_thumbnail_scans_until_the_database_answers(dd_test* t)
 	df_array_free(&plan);
 	df_index_folder_release(rf);
 	df_index_folder_release(f);
+	df_index_state_free(&index);
+	df_location_cache_free(&locations);
+	df_async_set_mode(DF_ASYNC_INLINE);
+}
+
+// A busy collection can fill the UI mailbox while video thumbnails finish.
+static void should_deliver_thumbnail_after_mailbox_refusal(dd_test* t)
+{
+	df_async_set_mode(DF_ASYNC_DEFERRED);
+	df_location_cache locations;
+	df_location_cache_init(&locations);
+	df_index_state index;
+	df_index_state_init(&index, &locations);
+
+	df_index_folder* folder = df_index_folder_make(1, 0);
+	folder->path = df_intern(df_cs("c:\\"));
+	df_index_file* file = df_index_folder_files_to_fill(folder);
+	file->name = df_intern(df_cs("thumbnail.mp4"));
+	file->ft = df_files_file_type_from_name(file->name);
+	df_item item;
+	df_item_init_file(&item, folder, file);
+	df_item* live[] = {&item};
+	df_items_set_live_for_test(live, 1);
+	const uint64_t generation = df_item_begin_thumbnail_load(&item);
+
+	df_image* image = texture_test_image(40, 24);
+	df_encoded_image* thumbnail = df_save_png(image, NULL, NULL, NULL);
+	df_expect_bool_eq(t, true, thumbnail != NULL, "the completion has a thumbnail", __FILE__, __LINE__);
+	df_async_refuse_ui_for_tests(true);
+	df_index_state_publish_thumbnail(&index, item.key, df_cs("c:\\thumbnail.mp4"), thumbnail, NULL, 1, generation,
+	                                 false, false, NULL);
+	df_encoded_image_release(thumbnail);
+	df_image_release(image);
+	df_async_refuse_ui_for_tests(false);
+	(void)df_async_drain_ui(1024);
+
+	df_expect_bool_eq(t, true, (item.flags & DF_ITEM_HAS_THUMBNAIL) != 0,
+	                  "the completed thumbnail survives a full mailbox", __FILE__, __LINE__);
+	df_expect_bool_eq(t, false, (item.thumbnail_state & DF_THUMBNAIL_LOADING) != 0,
+	                  "delivery releases the loading claim", __FILE__, __LINE__);
+
+	df_items_set_live_for_test(NULL, 0);
+	df_item_clear_thumb_cache_for_tests();
+	df_index_folder_release(folder);
 	df_index_state_free(&index);
 	df_location_cache_free(&locations);
 	df_async_set_mode(DF_ASYNC_INLINE);
@@ -8311,6 +8357,7 @@ static const dd_test_case df_test_index_2_cases[] = {
 	{"Should replan thumbnails the thumbnailing thread has not reached",
      should_replan_thumbnails_the_thumbnailing_thread_has_not_reached},
 	{"Should hold thumbnail scans until the database answers", should_hold_thumbnail_scans_until_the_database_answers},
+	{"Should deliver thumbnail after mailbox refusal", should_deliver_thumbnail_after_mailbox_refusal},
 	{"Should plan answered thumbnails in the view's order", should_plan_answered_thumbnails_in_the_views_order},
 	{"Should read from source what the database could not be asked",
      should_read_from_source_what_the_database_could_not_be_asked},

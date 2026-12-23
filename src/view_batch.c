@@ -106,6 +106,9 @@ enum
 	ID_BATCH_DATE_START,
 	/* Table */
 	ID_BATCH_TABLE,
+	ID_BATCH_CONV_ICON,
+	ID_BATCH_META_ICON,
+	ID_BATCH_DATE_ICON,
 	DF_BATCH_BROWSE_TOKEN = 0x42415431
 };
 
@@ -117,6 +120,9 @@ typedef struct df_batch_view_block
 	ui_switch_state mode_switch;
 
 	/* Convert controls */
+	ui_box_state conv_header;
+	ui_canvas_state conv_icon;
+	ui_label_state conv_title;
 	ui_box_state conv_sep[4];
 	ui_label_state conv_help_label;
 	ui_label_state conv_info;
@@ -146,6 +152,8 @@ typedef struct df_batch_view_block
 
 	/* Metadata controls */
 	ui_box_state meta_summary;
+	ui_canvas_state meta_icon;
+	ui_label_state meta_title_label;
 	ui_box_state meta_cards[4];
 	ui_label_state meta_help_label;
 	ui_label_state meta_info;
@@ -225,6 +233,9 @@ typedef struct df_batch_view_block
 	/* Adjust date controls */
 	ui_box_state date_sep[2];
 	ui_label_state date_help_label;
+	ui_box_state date_header;
+	ui_canvas_state date_icon;
+	ui_label_state date_title;
 	ui_label_state date_info;
 	char date_info_buf[DF_LINE_CAP];
 	ui_label_state date_help1_label;
@@ -257,7 +268,11 @@ static const ui_def batch_view_def[] = {
      .style = UI_SPLIT_ROW,
      .flags = UI_SPLIT_RATIO,
      .min = 260.0},
-	{.kind = UI_TABLE, .id = ID_BATCH_TABLE, .grow = 1, .state = offsetof(df_batch_view_block, table)},
+	{.kind = UI_TABLE,
+     .id = ID_BATCH_TABLE,
+     .grow = 1,
+     .flags = UI_SCROLL_SPLIT_RAIL,
+     .state = offsetof(df_batch_view_block, table)},
 	{.kind = UI_SCROLL,
      .children = 1,
      .id = ID_BATCH_SCROLL,
@@ -267,6 +282,25 @@ static const ui_def batch_view_def[] = {
 
 	/* Child 0: Convert */
 	{.kind = UI_COLUMN, .children = 11, .pad = 8, .gap = 6},
+	{.kind = UI_COLUMN,
+     .children = 2,
+     .pad = 8,
+     .gap = 4,
+     .flags = UI_PANEL,
+     .state = offsetof(df_batch_view_block, conv_header)},
+	{.kind = UI_ROW, .children = 2, .gap = 8},
+	{.kind = UI_CANVAS,
+     .id = ID_BATCH_CONV_ICON,
+     .width = 36,
+     .height = 36,
+     .icon = DF_ICON_CONVERT,
+     .state = offsetof(df_batch_view_block, conv_icon)},
+	{.kind = UI_LABEL,
+     .grow = 1,
+     .style = UI_TEXT_HEADING,
+     .flags = UI_WRAP,
+     .label = DF_T_COMMAND_CONVERT_OR_RESIZE,
+     .state = offsetof(df_batch_view_block, conv_title)},
 	{.kind = UI_LABEL,
      .label = DF_T_CONVERT_INFO,
      .flags = UI_WRAP,
@@ -399,13 +433,30 @@ static const ui_def batch_view_def[] = {
      .state = offsetof(df_batch_view_block, conv_avif_hdr_label)},
 
 	/* Child 1: Metadata */
-	{.kind = UI_COLUMN, .children = 2, .pad = 8, .gap = 8},
+	{.kind = UI_COLUMN, .children = 4, .pad = 8, .gap = 8},
 	{.kind = UI_COLUMN,
-     .children = 3,
+     .children = 2,
      .pad = 8,
      .gap = 4,
      .flags = UI_PANEL,
      .state = offsetof(df_batch_view_block, meta_summary)},
+	{.kind = UI_ROW, .children = 2, .gap = 8},
+	{.kind = UI_CANVAS,
+     .id = ID_BATCH_META_ICON,
+     .width = 36,
+     .height = 36,
+     .icon = DF_ICON_EDIT_METADATA,
+     .state = offsetof(df_batch_view_block, meta_icon)},
+	{.kind = UI_LABEL,
+     .grow = 1,
+     .style = UI_TEXT_HEADING,
+     .flags = UI_WRAP,
+     .label = DF_T_COMMAND_EDIT_METADATA,
+     .state = offsetof(df_batch_view_block, meta_title_label)},
+	{.kind = UI_LABEL,
+     .label = DF_T_EDIT_METADATA_INFO,
+     .flags = UI_WRAP,
+     .state = offsetof(df_batch_view_block, meta_help_label)},
 	{.kind = UI_LABEL,
      .id = ID_BATCH_META_INFO,
      .state = offsetof(df_batch_view_block, meta_info),
@@ -413,10 +464,6 @@ static const ui_def batch_view_def[] = {
      .capacity = sizeof(((df_batch_view_block*)0)->meta_info_buf),
      .style = UI_TEXT_STRONG,
      .flags = UI_WRAP},
-	{.kind = UI_LABEL,
-     .label = DF_T_EDIT_METADATA_INFO,
-     .flags = UI_WRAP,
-     .state = offsetof(df_batch_view_block, meta_help_label)},
 	{.kind = UI_LABEL,
      .label = DF_T_METADATA_SELECT_FIELD,
      .flags = UI_WRAP,
@@ -689,6 +736,25 @@ static const ui_def batch_view_def[] = {
 
 	/* Child 2: Adjust date */
 	{.kind = UI_COLUMN, .children = 9, .pad = 8, .gap = 6},
+	{.kind = UI_COLUMN,
+     .children = 2,
+     .pad = 8,
+     .gap = 4,
+     .flags = UI_PANEL,
+     .state = offsetof(df_batch_view_block, date_header)},
+	{.kind = UI_ROW, .children = 2, .gap = 8},
+	{.kind = UI_CANVAS,
+     .id = ID_BATCH_DATE_ICON,
+     .width = 36,
+     .height = 36,
+     .icon = DF_ICON_TIME,
+     .state = offsetof(df_batch_view_block, date_icon)},
+	{.kind = UI_LABEL,
+     .grow = 1,
+     .style = UI_TEXT_HEADING,
+     .flags = UI_WRAP,
+     .label = DF_T_COMMAND_ADJUST_DATE,
+     .state = offsetof(df_batch_view_block, date_title)},
 	{.kind = UI_LABEL,
      .label = DF_T_ADJUST_DATE_INFO,
      .flags = UI_WRAP,
@@ -858,12 +924,7 @@ int32_t df_convert_max_side(ld_size dimensions, int32_t max_side)
 
 static ld_size scale_dimensions(ld_size dims, int32_t max_side)
 {
-	if (max_side <= 0 || dims.width <= 0 || dims.height <= 0)
-	{
-		return dims;
-	}
-	int32_t longest = dims.width > dims.height ? dims.width : dims.height;
-	if (longest <= max_side)
+	if (df_convert_max_side(dims, max_side) == 0 || dims.width <= 0 || dims.height <= 0)
 	{
 		return dims;
 	}
@@ -1412,8 +1473,8 @@ static void batch_sync_controls_from_state(const df_view_state* s)
 	state.block.mode_switch.shown = (uint32_t)state.mode;
 
 	/* Convert */
-	(void)df_format_plural(DF_P_CONVERT_INFO_FMT, (int64_t)items->items.count, 0,
-	                       dd_slice_of(state.block.conv_info_buf, sizeof state.block.conv_info_buf));
+	(void)df_format_plural_named(DF_P_CONVERT_INFO_FMT, df_item_set_first_name(items), (int64_t)items->items.count, 0,
+	                             0, dd_slice_of(state.block.conv_info_buf, sizeof state.block.conv_info_buf));
 	(void)df_path_copy(dd_slice_of(state.block.conv_folder_buf, sizeof state.block.conv_folder_buf),
 	                   df_cs(cfg->write_folder));
 	uint32_t fmt = convert_format_index();
@@ -1432,8 +1493,8 @@ static void batch_sync_controls_from_state(const df_view_state* s)
 	state.block.conv_avif_lossless.value = cfg->convert.avif_lossless ? UI_CHECK_ON : UI_CHECK_OFF;
 
 	/* Metadata */
-	(void)df_format_plural(DF_P_EDIT_METADATA_FMT, (int64_t)items->items.count, 0,
-	                       dd_slice_of(state.block.meta_info_buf, sizeof state.block.meta_info_buf));
+	(void)df_format_plural_named(DF_P_EDIT_METADATA_FMT, df_item_set_first_name(items), (int64_t)items->items.count, 0,
+	                             0, dd_slice_of(state.block.meta_info_buf, sizeof state.block.meta_info_buf));
 	state.block.set_title.value = cfg->set_title ? UI_CHECK_ON : UI_CHECK_OFF;
 	state.block.set_comment.value = cfg->set_comment ? UI_CHECK_ON : UI_CHECK_OFF;
 	state.block.set_synopsis.value = cfg->set_synopsis ? UI_CHECK_ON : UI_CHECK_OFF;
@@ -1494,8 +1555,8 @@ static void batch_sync_controls_from_state(const df_view_state* s)
 	                   df_cs(cfg->copyright_url));
 
 	/* Adjust date */
-	(void)df_format_plural(DF_P_ADJUST_DATE_INFO_FMT, (int64_t)items->items.count, 0,
-	                       dd_slice_of(state.block.date_info_buf, sizeof state.block.date_info_buf));
+	(void)df_format_plural_named(DF_P_ADJUST_DATE_INFO_FMT, df_item_set_first_name(items), (int64_t)items->items.count,
+	                             0, 0, dd_slice_of(state.block.date_info_buf, sizeof state.block.date_info_buf));
 	(void)format_sys_date_time(state.new_start,
 	                           dd_slice_of(state.block.date_start_buf, sizeof state.block.date_start_buf));
 }
@@ -1514,6 +1575,18 @@ static dd_string path_name_part(dd_string path)
 	return path;
 }
 
+static void convert_plan_failed(dd_status status)
+{
+	state.plan_valid = false;
+	state.reviewing = false;
+	df_array_clear(&state.convert_plan);
+	(void)df_view_list_review_rows(&state.list, (df_list_row_view){NULL, 0});
+	batch_bind_columns();
+	(void)df_text_copy(dd_slice_of(state.list.status, sizeof state.list.status),
+	                   df_tt(status == DD_LIMIT ? DF_T_ERROR_INVALID_PATH : DF_T_SCAN_FAILED));
+	df_frame_invalidate_view(DF_VIEW_INVALID_VIEW_LAYOUT | DF_VIEW_INVALID_STATUS | DF_VIEW_INVALID_COMMAND_STATE);
+}
+
 static void describe_convert_plan(const df_view_state* s)
 {
 	const df_settings* cfg = df_setting();
@@ -1521,8 +1594,14 @@ static void describe_convert_plan(const df_view_state* s)
 
 	df_array rows;
 	df_array_init(&rows, sizeof(df_list_row));
-	(void)df_array_reserve(&rows, state.convert_plan.count);
 	df_array_clear(&state.row_names);
+	if (df_array_reserve(&rows, state.convert_plan.count) != DD_OK ||
+	    df_array_reserve(&state.row_names, state.convert_plan.count) != DD_OK)
+	{
+		df_array_free(&rows);
+		convert_plan_failed(DD_NO_MEMORY);
+		return;
+	}
 
 	static const uint32_t error_color = UINT32_C(0xFF2B1CE0);
 	static const uint32_t resolved_color = UINT32_C(0xFFF2B752);
@@ -1567,11 +1646,15 @@ static void describe_convert_plan(const df_view_state* s)
 			                   df_tt(replacing ? DF_T_COLLISION_REPLACE : DF_T_COLLISION_EXISTS));
 			row->text_color[2] = replacing ? resolved_color : error_color;
 		}
-		else
+		else if (entry->source.dimensions.width > 0 && entry->source.dimensions.height > 0)
 		{
 			ld_size sc = scale_dimensions(entry->source.dimensions, max_side);
 			snprintf(row->col[2], sizeof row->col[2], "%" PRId32 "x%" PRId32 " %.*s", sc.width, sc.height, (int)ext.len,
 			         (const char*)ext.p);
+		}
+		else
+		{
+			(void)df_text_copy(dd_slice_of(row->col[2], sizeof row->col[2]), ext);
 		}
 
 		row->work_index = order++;
@@ -1582,13 +1665,19 @@ static void describe_convert_plan(const df_view_state* s)
 		}
 	}
 
-	(void)df_view_list_review_rows(&state.list, (df_list_row_view){(const df_list_row*)rows.p, rows.count});
+	const dd_status status = df_view_list_review_rows(&state.list,
+	                                                  (df_list_row_view){(const df_list_row*)rows.p, rows.count});
 	df_array_free(&rows);
+	if (status != DD_OK || state.list.rows.count != state.convert_plan.count)
+	{
+		convert_plan_failed(DD_NO_MEMORY);
+		return;
+	}
 	batch_bind_columns();
 
 	char info_buf[DF_LINE_CAP];
-	dd_string info = df_format_plural(DF_P_CONVERT_INFO_FMT, (int64_t)items->items.count, 0,
-	                                  dd_slice_of(info_buf, sizeof info_buf));
+	dd_string info = df_format_plural_named(DF_P_CONVERT_INFO_FMT, df_item_set_first_name(items),
+	                                        (int64_t)items->items.count, 0, 0, dd_slice_of(info_buf, sizeof info_buf));
 	if (collisions > 0)
 	{
 		char col_buf[256];
@@ -1616,6 +1705,7 @@ typedef struct df_convert_plan_task
 	df_collision_policy policy;
 	uint64_t generation;
 	df_array plan; /* df_convert_item_plan */
+	dd_status status;
 } df_convert_plan_task;
 
 /* The plan of generation will not arrive: the view stops waiting for it. Plain data, so a release may post it. */
@@ -1634,9 +1724,7 @@ static void convert_plan_lost_ui(dd_view_u8 payload)
 	memcpy(&msg, payload.p, sizeof msg);
 	if (msg.generation == state.plan_generation && state.reviewing)
 	{
-		state.reviewing = false;
-		state.list.status[0] = 0;
-		df_frame_invalidate_view(DF_VIEW_INVALID_STATUS | DF_VIEW_INVALID_COMMAND_STATE);
+		convert_plan_failed(DD_CANCELLED);
 	}
 }
 
@@ -1666,6 +1754,12 @@ static void convert_plan_done_ui(void* block)
 		return;
 	}
 
+	if (t->status != DD_OK)
+	{
+		convert_plan_failed(t->status);
+		convert_plan_task_free(t);
+		return;
+	}
 	df_array_free(&state.convert_plan);
 	state.convert_plan = t->plan;
 	df_array_init(&t->plan, sizeof(df_convert_item_plan));
@@ -1680,9 +1774,10 @@ static void convert_plan_worker(void* block)
 {
 	df_convert_plan_task* t = (df_convert_plan_task*)block;
 
-	(void)df_plan_convert_outputs(t->write_folder,
-	                              (df_convert_source_view){(const df_convert_source*)t->sources.p, t->sources.count},
-	                              t->extension, t->policy, &t->plan);
+	t->status = df_plan_convert_outputs(t->write_folder,
+	                                    (df_convert_source_view){(const df_convert_source*)t->sources.p,
+	                                                             t->sources.count},
+	                                    t->extension, t->policy, &t->plan);
 
 	(void)df_ui_post_owned(convert_plan_done_ui, t, convert_plan_release);
 }
@@ -1690,20 +1785,28 @@ static void convert_plan_worker(void* block)
 static void refresh_convert(df_view_state* s)
 {
 	const df_settings* cfg = df_setting();
+	++state.plan_generation;
 	df_convert_plan_task* t = (df_convert_plan_task*)df_alloc()->alloc(df_alloc()->ctx, sizeof *t);
 	if (t == NULL)
 	{
+		convert_plan_failed(DD_NO_MEMORY);
 		return;
 	}
 	memset(t, 0, sizeof *t);
 	t->s = s;
 	df_array_init(&t->sources, sizeof(df_convert_source));
 	df_array_init(&t->plan, sizeof(df_convert_item_plan));
-	(void)df_snapshot_convert_sources(&s->selected, &t->sources);
+	t->status = df_snapshot_convert_sources(&s->selected, &t->sources);
 	t->write_folder = df_intern(df_cs(cfg->write_folder));
 	t->extension = df_intern(convert_extension());
+	if (t->status != DD_OK || t->extension.len == 0 || (cfg->write_folder[0] != 0 && t->write_folder.len == 0))
+	{
+		convert_plan_failed(t->status != DD_OK ? t->status : DD_NO_MEMORY);
+		convert_plan_task_free(t);
+		return;
+	}
 	t->policy = cfg->convert.collision;
-	t->generation = ++state.plan_generation;
+	t->generation = state.plan_generation;
 
 	state.plan_valid = false;
 	state.reviewing = true;
@@ -1713,8 +1816,7 @@ static void refresh_convert(df_view_state* s)
 	/* Refused, the plan is released, and the view stops waiting for it. */
 	if (df_async_post_owned(DF_QUEUE_WORK, convert_plan_worker, t, convert_plan_release) != DD_OK)
 	{
-		state.reviewing = false;
-		state.list.status[0] = 0;
+		convert_plan_failed(DD_CANCELLED);
 	}
 }
 
@@ -1845,8 +1947,8 @@ static void refresh_metadata(const df_view_state* s)
 	df_array_free(&rows);
 	batch_bind_columns();
 
-	(void)df_format_plural(DF_P_EDIT_METADATA_FMT, (int64_t)items->items.count, 0,
-	                       dd_slice_of(state.list.status, sizeof state.list.status));
+	(void)df_format_plural_named(DF_P_EDIT_METADATA_FMT, df_item_set_first_name(items), (int64_t)items->items.count, 0,
+	                             0, dd_slice_of(state.list.status, sizeof state.list.status));
 }
 
 static void update_date_start(const df_view_state* s)
@@ -1931,8 +2033,8 @@ static void refresh_dates(const df_view_state* s)
 	df_array_free(&rows);
 	batch_bind_columns();
 
-	(void)df_format_plural(DF_P_ADJUST_DATE_INFO_FMT, (int64_t)items->items.count, 0,
-	                       dd_slice_of(state.list.status, sizeof state.list.status));
+	(void)df_format_plural_named(DF_P_ADJUST_DATE_INFO_FMT, df_item_set_first_name(items), (int64_t)items->items.count,
+	                             0, 0, dd_slice_of(state.list.status, sizeof state.list.status));
 }
 
 static void batch_refresh_inner(df_view_state* s)
@@ -2150,6 +2252,7 @@ typedef struct df_convert_request
 	dd_string destination;
 	dd_string xmp;
 	bool replaces_existing;
+	sys_file_info source_fi;
 	sys_file_info destination_fi;
 	int32_t max_side;
 } df_convert_request;
@@ -2209,6 +2312,17 @@ static void convert_run_worker(void* block)
 			/* plain data: a lost step is overtaken by the next one and the finish */
 			(void)df_ui_post(batch_progress_ui, DF_PAYLOAD(pmsg));
 
+			if (req->source_fi.kind != SYS_KIND_FILE ||
+			    !df_unchanged_since_analysis(req->source, req->source_fi.modified, req->source_fi.size))
+			{
+				*(df_item_status*)df_array_at(&fin->statuses, plan_index) = DF_ITEM_FAIL;
+				if (fin->first_error[0] == 0)
+				{
+					(void)df_text_copy(dd_slice_of(fin->first_error, sizeof fin->first_error),
+					                   df_tt(DF_T_SYNC_ANALYSIS_CHANGED));
+				}
+				continue;
+			}
 			sys_file_info cur_fi;
 			bool dest_exists = (sys_path_info(req->destination, &cur_fi, NULL) == DD_OK);
 			if (dest_exists &&
@@ -2323,9 +2437,10 @@ static void run_convert(df_view_state* s)
 			req->source = entry->source.path;
 			req->destination = entry->destination;
 			req->xmp = entry->source.xmp;
-			req->replaces_existing = entry->collides && !entry->renamed_to_avoid_collision;
+			req->replaces_existing = cfg->convert.collision == DF_COLLISION_REPLACE && entry->collides;
+			req->source_fi = entry->source_fi;
 			req->destination_fi = entry->destination_fi;
-			req->max_side = df_convert_max_side(entry->source.dimensions, max_side);
+			req->max_side = max_side;
 		}
 	}
 
@@ -2767,6 +2882,10 @@ void df_batch_run(df_view_state* s)
 
 static uint32_t batch_view_fn(void* app, ui_view* view, const ui_event* e, ui_reply* reply)
 {
+	if (df_frame_task_event(view, e, DF_VIEW_TYPE_BATCH))
+	{
+		return UI_DONE;
+	}
 	df_view_state* s = (df_view_state*)app;
 	df_settings* cfg = df_setting();
 

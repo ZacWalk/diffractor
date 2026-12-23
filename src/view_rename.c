@@ -51,7 +51,8 @@ enum
 	RENAME_ID_EXAMPLE_2,
 	RENAME_ID_EXAMPLE_3,
 	RENAME_ID_EXAMPLE_4,
-	RENAME_ID_MORE_LINK
+	RENAME_ID_MORE_LINK,
+	RENAME_ID_SPLIT
 };
 
 /* ---- Static module state ------------------------------------------------------------------------------------- */
@@ -61,7 +62,9 @@ typedef struct df_view_rename_state
 	ui_view view;
 	ui_table_state table;
 	ui_scroll_state panel_scroll;
-	ui_icon_state info_icon;
+	ui_split_state split;
+	ui_box_state header;
+	ui_canvas_state info_icon;
 	ui_label_state info_title;
 	ui_label_state info_desc;
 	ui_label_state summary_label;
@@ -100,26 +103,41 @@ typedef struct df_view_rename_state
 static uint32_t rename_view_fn(void* app, ui_view* view, const ui_event* e, ui_reply* reply);
 
 static const ui_def rename_def[] = {
-	{.kind = UI_ROW, .children = 2, .gap = 0},
-	{.kind = UI_TABLE, .id = RENAME_ID_TABLE, .grow = 1, .state = offsetof(df_view_rename_state, table)},
+	{.kind = UI_SPLIT,
+     .children = 2,
+     .id = RENAME_ID_SPLIT,
+     .state = offsetof(df_view_rename_state, split),
+     .style = UI_SPLIT_ROW,
+     .flags = UI_SPLIT_RATIO,
+     .min = 260.0},
+	{.kind = UI_TABLE,
+     .id = RENAME_ID_TABLE,
+     .flags = UI_SCROLL_SPLIT_RAIL,
+     .state = offsetof(df_view_rename_state, table)},
 	{.kind = UI_SCROLL,
      .id = RENAME_ID_PANEL,
-     .width = 320,
      .pad = 8,
-     .flags = UI_PANEL,
      .state = offsetof(df_view_rename_state, panel_scroll),
      .children = 1},
 	{.kind = UI_COLUMN, .children = 18, .gap = 4},
-	{.kind = UI_ROW, .children = 2, .gap = 8, .align = UI_ALIGN_CENTRE},
-	{.kind = UI_ICON,
+	{.kind = UI_COLUMN,
+     .children = 2,
+     .pad = 8,
+     .gap = 4,
+     .flags = UI_PANEL,
+     .state = offsetof(df_view_rename_state, header)},
+	{.kind = UI_ROW, .children = 2, .gap = 8},
+	{.kind = UI_CANVAS,
      .id = RENAME_ID_INFO_ICON,
-     .width = 24,
-     .height = 24,
+     .width = 36,
+     .height = 36,
      .icon = DF_ICON_RENAME,
      .state = offsetof(df_view_rename_state, info_icon)},
-	{.kind = UI_COLUMN, .children = 2, .grow = 1},
 	{.kind = UI_LABEL,
      .id = RENAME_ID_INFO_TITLE,
+     .grow = 1,
+     .style = UI_TEXT_HEADING,
+     .flags = UI_WRAP,
      .label = DF_T_COMMAND_RENAME_FILES,
      .state = offsetof(df_view_rename_state, info_title)},
 	{.kind = UI_LABEL,
@@ -1414,7 +1432,7 @@ static void rename_activate(df_view_state* s, ld_size extent)
 	(void)extent;
 	ensure_init();
 	state.vs = s;
-	memset(state.table.widths, 0, sizeof state.table.widths);
+	for (size_t i = 0; i < UI_TABLE_COLUMNS; ++i) state.table.columns[i].width = 0.0f;
 	df_view_list_activate(&state.list);
 	rename_refresh(s);
 	if (ui_view_shown(&state.view))
@@ -1539,6 +1557,10 @@ static const df_view_bars* rename_bars(df_view_state* s)
 
 static uint32_t rename_view_fn(void* app, ui_view* view, const ui_event* e, ui_reply* reply)
 {
+	if (df_frame_task_event(view, e, DF_VIEW_TYPE_RENAME))
+	{
+		return UI_DONE;
+	}
 	(void)app;
 	(void)view;
 

@@ -240,19 +240,39 @@ static int32_t sid_song_count(const df_sid_monitor_state* s)
 	return 1;
 }
 
+static int32_t sid_text_width(draw_text_cache* text, draw_font font, dd_string label)
+{
+	return df_monitor_measure_text(text, font, DRAW_TEXT_SINGLE_LINE, label, 10000).width;
+}
+
+static int32_t sid_button_text(draw_text_cache* text, draw_font font)
+{
+	return df_max_i32(sid_text_width(text, font, df_tt(DF_T_COMMAND_VOLUME0)),
+	                  sid_text_width(text, font, df_tt(DF_T_SID_SOLO)));
+}
+
+static int32_t sid_padding(bool compact, double scale)
+{
+	return df_px(compact ? 4.0 : (double)DF_MONITOR_PANEL_PADDING, scale);
+}
+
 df_sid_monitor_geometry df_sid_layout_monitor(ld_rect bounds, double scale, int32_t songs, draw_text_cache* text,
                                               draw_font code_font, int32_t detail, int32_t button_text, bool controls,
                                               bool upright)
 {
 	const int32_t line_height = df_monitor_line_height(text, code_font);
 	const int32_t lh = df_max_i32(line_height, df_px(10.0, scale));
-	const int32_t pad = df_px((double)DF_MONITOR_PANEL_PADDING, scale);
-	const int32_t gap = df_px((double)DF_MONITOR_PANEL_SPACING, scale);
+	const int32_t pad = sid_padding(detail <= 0, scale);
+	const int32_t gap = df_px(detail <= 0 ? 4.0 : (double)DF_MONITOR_PANEL_SPACING, scale);
+	const int32_t inner = bounds.right - bounds.left;
+	const int32_t cell_gap = df_px(4.0, scale);
+	const int32_t digit = df_max_i32(df_px(7.0, scale), sid_text_width(text, code_font, df_cs("8")));
 
 	df_sid_monitor_geometry l;
 	memset(&l, 0, sizeof l);
 	l.compact = detail <= 0;
 	l.controls = controls;
+	l.fits = inner > 2 * pad;
 
 	const int32_t x0 = bounds.left;
 	const int32_t x1 = bounds.right;
@@ -262,78 +282,95 @@ df_sid_monitor_geometry df_sid_layout_monitor(ld_rect bounds, double scale, int3
 	/* Tune selector panel when songs > 1 and controls are enabled. */
 	if (songs > 1 && controls)
 	{
-		const int32_t chip_w = df_max_i32(df_px(30.0, scale), lh * 2);
+		const int32_t chip_w = df_max_i32(df_px(30.0, scale), digit * 3 + cell_gap);
 		const int32_t chip_h = lh + df_px(6.0, scale);
-		const int32_t chip_gap = df_px(4.0, scale);
-		const int32_t label_w = df_px(72.0, scale);
+		const int32_t chip_gap = cell_gap;
+		const int32_t label_w = sid_text_width(text, code_font, df_tt(DF_T_PROP_NAME_TRACK));
 		const int32_t top = y + pad;
-		const int32_t chips_left = x0 + pad + label_w + chip_gap;
-		const int32_t per_row = df_max_i32(1, (x1 - pad - chips_left + chip_gap) / (chip_w + chip_gap));
-		const int32_t rows = (songs + per_row - 1) / per_row;
-
-		l.tunes_label = (ld_rect){x0 + pad, top, x0 + pad + label_w, top + chip_h};
-
-		if (rows <= 3 && songs <= DF_SID_MAX_TUNE_CHIPS)
+		const int32_t available = inner - pad * 2;
+		const bool chips = songs <= DF_SID_MAX_TUNE_CHIPS && songs * (chip_w + chip_gap) - chip_gap <= available;
+		char counter[32];
+		snprintf(counter, sizeof counter, "%" PRId32 "/%" PRId32, songs, songs);
+		const int32_t counter_w = sid_text_width(text, code_font, dd_string_cstr(counter)) + cell_gap;
+		const int32_t nav_w = chips ? songs * (chip_w + chip_gap) - chip_gap : 2 * (chip_w + chip_gap) + counter_w;
+		int32_t chips_left = x0 + pad;
+		if (label_w + chip_gap + nav_w <= available)
+		{
+			l.tunes_label = (ld_rect){chips_left, top, chips_left + label_w, top + chip_h};
+			chips_left += label_w + chip_gap;
+		}
+		else
+		{
+			chips_left += (available - nav_w) / 2;
+		}
+		l.fits = l.fits && nav_w <= available;
+		if (chips)
 		{
 			l.tune_chip_count = (size_t)songs;
 			for (int32_t i = 0; i < songs; ++i)
 			{
-				const int32_t left = chips_left + (i % per_row) * (chip_w + chip_gap);
-				const int32_t chip_top = top + (i / per_row) * (chip_h + chip_gap);
-				l.tune_chips[i] = (ld_rect){left, chip_top, left + chip_w, chip_top + chip_h};
+				const int32_t left = chips_left + i * (chip_w + chip_gap);
+				l.tune_chips[i] = (ld_rect){left, top, left + chip_w, top + chip_h};
 			}
-			l.tunes = (ld_rect){x0, y, x1, top + rows * chip_h + (rows - 1) * chip_gap + pad};
 		}
 		else
 		{
 			l.previous_tune = (ld_rect){chips_left, top, chips_left + chip_w, top + chip_h};
 			l.tune_counter = (ld_rect){l.previous_tune.right + chip_gap, top,
-			                           l.previous_tune.right + chip_gap + df_px(96.0, scale), top + chip_h};
+			                           l.previous_tune.right + chip_gap + counter_w, top + chip_h};
 			l.next_tune = (ld_rect){l.tune_counter.right + chip_gap, top, l.tune_counter.right + chip_gap + chip_w,
 			                        top + chip_h};
-			l.tunes = (ld_rect){x0, y, x1, top + chip_h + pad};
 		}
+		l.tunes = (ld_rect){x0, y, x1, top + chip_h + pad};
 		y = l.tunes.bottom + gap;
 	}
 
-	const int32_t inner = x1 - x0;
-	const int32_t min_voice_w = df_px(l.compact ? 150.0 : 190.0, scale);
-	const int32_t cell_gap = df_px(4.0, scale);
-	const int32_t cell_h = lh * 2 + df_px(8.0, scale);
+	const int32_t cell_h = lh * 2 + cell_gap * 2;
 	l.registers_by_voice = upright && detail >= 4;
 
 	int32_t grid_w = 0;
-	if (l.registers_by_voice)
+	if (detail >= 4)
 	{
-		int32_t widest = 0;
-		for (int32_t i = 0; i < C64_SID_REGISTER_COUNT; ++i)
-		{
-			const int32_t w = df_monitor_measure_text(text, code_font, DRAW_TEXT_SINGLE_LINE,
-			                                          df_cs(DF_SID_REGISTER_NAMES[i]), 10000)
-			                      .width;
-			if (w > widest)
-			{
-				widest = w;
-			}
-		}
-		const int32_t title_w = df_monitor_measure_text(text, code_font, DRAW_TEXT_SINGLE_LINE,
-		                                                df_tt(DF_T_SID_REGISTER_WRITES), 10000)
-		                            .width;
-		grid_w = pad * 2 + df_max_i32((widest + df_px(16.0, scale)) * DF_SID_REG_VOICE_COLUMNS +
-		                                  cell_gap * (DF_SID_REG_VOICE_COLUMNS - 1),
-		                              title_w);
+		/* Register names occupy at most four fixed-pitch cells. */
+		const int32_t widest = digit * 4;
+		const int32_t title_w = sid_text_width(text, code_font, df_tt(DF_T_SID_REGISTER_WRITES));
+		const int32_t cols = l.registers_by_voice ? DF_SID_REG_VOICE_COLUMNS : DF_SID_REG_COLUMNS;
+		grid_w = pad * 2 + df_max_i32((widest + cell_gap * 2) * cols + cell_gap * (cols - 1), title_w);
 	}
 
-	const int32_t columns = upright ? 1 : df_clamp_i32((inner + gap) / (min_voice_w + gap), 1, 3);
+	const int32_t button_h = lh + cell_gap;
+	int32_t button_w = df_max_i32(df_px(40.0, scale), button_text + df_px(12.0, scale));
+	if (controls && l.compact && inner - pad * 2 < button_w * 2 + cell_gap)
+	{
+		l.short_buttons = true;
+		button_w = df_max_i32(button_h, digit + cell_gap * 2);
+	}
+	const int32_t buttons_w = controls ? button_w * 2 + cell_gap : 0;
+	const int32_t summary_w = sid_text_width(text, code_font, df_cs("V3 C#-1")) + df_px(32.0, scale);
+	const int32_t adsr_w = sid_text_width(text, code_font, df_cs("15")) * 8 + df_px(12.0, scale) * 3;
+	const int32_t contents_w = l.compact ? summary_w : df_max_i32(df_px(174.0, scale), adsr_w);
+	const int32_t min_voice_w = pad * 2 + df_max_i32(contents_w, buttons_w);
+	const int32_t columns = upright || (l.compact && inner < min_voice_w * 3 + gap * 2)
+	                            ? 1
+	                            : df_clamp_i32((inner + gap) / (min_voice_w + gap), 1, 3);
 	const int32_t voice_w = upright ? inner - (grid_w > 0 ? grid_w + gap : 0) : (inner - (columns - 1) * gap) / columns;
-	const int32_t button_h = lh + df_px(4.0, scale);
-	const int32_t button_w = df_max_i32(df_px(40.0, scale), button_text + df_px(12.0, scale));
-	const int32_t gate_and_note = lh * 4 + df_px(20.0, scale);
-	l.buttons_wrap = controls && gate_and_note + button_w * 2 + df_px(4.0, scale) > voice_w - pad * 2;
-	const int32_t meter_rows = l.compact ? 2 : 3;
-	const int32_t voice_h = pad * 2 + (lh + df_px(9.0, scale)) + (df_px(36.0, scale) + df_px(8.0, scale)) +
-	                        meter_rows * (lh + df_px(6.0, scale)) + button_h +
-	                        (l.buttons_wrap ? button_h + df_px(6.0, scale) : 0);
+	l.fits = l.fits && voice_w >= min_voice_w;
+	const int32_t gate_and_note = l.compact ? summary_w : digit * 8 + df_px(18.0, scale);
+	l.buttons_wrap = controls && gate_and_note + cell_gap + buttons_w > voice_w - pad * 2;
+	const int32_t row_gap = l.compact ? cell_gap : df_px(6.0, scale);
+	const int32_t full_rows = lh + row_gap + df_px(3.0, scale) + df_px(36.0, scale) + df_px(8.0, scale) +
+	                          3 * (lh + row_gap);
+	int32_t voice_h = pad * 2 + (l.compact ? 0 : full_rows) + button_h + (l.buttons_wrap ? button_h + row_gap : 0);
+	const int32_t rows_of_voices = (3 + columns - 1) / columns;
+	if (l.compact)
+	{
+		/* Use spare height for a full-width trace before resorting to the inline sparkline. */
+		const int32_t room = (bounds.bottom - y - (rows_of_voices - 1) * gap) / rows_of_voices;
+		if (room >= voice_h + lh + cell_gap)
+		{
+			voice_h = df_min_i32(room, voice_h + df_px(56.0, scale));
+		}
+	}
 
 	/* Place the 3 voices. */
 	int32_t voices_bottom = y;
@@ -356,14 +393,13 @@ df_sid_monitor_geometry df_sid_layout_monitor(ld_rect bounds, double scale, int3
 	}
 	else
 	{
-		const int32_t rows_of_voices = (3 + columns - 1) / columns;
 		for (int32_t v = 0; v < 3; ++v)
 		{
 			const int32_t col = v % columns;
 			const int32_t row = v / columns;
 			const int32_t vl = x0 + col * (voice_w + gap);
 			const int32_t vt = y + row * (voice_h + gap);
-			const int32_t vr = col == columns - 1 ? x1 : vl + voice_w;
+			const int32_t vr = col == columns - 1 || v == 2 ? x1 : vl + voice_w;
 			l.voices[v] = (ld_rect){vl, vt, vr, vt + voice_h};
 		}
 		voices_bottom = y + rows_of_voices * voice_h + (rows_of_voices - 1) * gap;
@@ -398,10 +434,32 @@ df_sid_monitor_geometry df_sid_layout_monitor(ld_rect bounds, double scale, int3
 	const bool beside_registers = wide && detail >= 4;
 	const bool paired = wide && detail == 3;
 	const int32_t out_h = pad * 2 + lh + df_px(8.0, scale) + df_px(90.0, scale);
-	l.filter_wraps = inner < df_px(560.0, scale);
+	const int32_t section_w = wide ? (inner - gap) / 2 : inner;
+	if (detail >= 4 && !l.registers_by_voice)
+	{
+		l.fits = l.fits && section_w >= grid_w;
+	}
+	if (detail >= 2)
+	{
+		l.fits = l.fits && section_w >= sid_text_width(text, code_font, df_tt(DF_T_SID_OUTPUT));
+	}
+	if (detail >= 3)
+	{
+		const int32_t column_gap = df_px(24.0, scale);
+		const int32_t badge_w = df_max_i32(df_px(30.0, scale),
+		                                   sid_text_width(text, code_font, df_cs("V3")) + df_px(14.0, scale));
+		const int32_t badges_w = badge_w * 6 + row_gap * 4 + column_gap;
+		const int32_t bar_w = df_max_i32(df_px(60.0, scale), sid_text_width(text, code_font, df_cs("CUTOFF")));
+		const int32_t label_w = df_max_i32(df_px(80.0, scale), sid_text_width(text, code_font, df_tt(DF_T_SID_VOLUME)) +
+		                                                           df_px(12.0, scale));
+		const int32_t volume_w = label_w + df_px(3.0, scale) * 14 + (df_px(1.0, scale) * 2 + 1) * 15;
+		l.filter_wraps = section_w < df_px(560.0, scale) || section_w - pad * 2 < badges_w + (bar_w + column_gap) * 2;
+		l.fits = l.fits && section_w >= sid_text_width(text, code_font, df_tt(DF_T_SID_FILTER)) &&
+		         section_w - pad * 2 >= df_max_i32(volume_w, df_max_i32(badges_w, bar_w * 2 + column_gap));
+	}
 	const int32_t badge_row_h = l.filter_wraps ? lh + df_px(8.0, scale) + df_px(10.0, scale) : 0;
-	const int32_t flt_h = pad * 2 + lh + df_px(8.0, scale) + (lh * 2 + df_px(18.0, scale)) + badge_row_h +
-	                      df_px(36.0, scale);
+	const int32_t flt_h = pad * 2 + lh + df_px(8.0, scale) + (lh * 2 + df_px(18.0, scale)) + badge_row_h + row_gap * 2 +
+	                      df_max_i32(lh, df_px(24.0, scale));
 	const int32_t reg_h = pad * 2 + lh + df_px(8.0, scale) + DF_SID_REG_ROWS * cell_h +
 	                      (DF_SID_REG_ROWS - 1) * cell_gap;
 
@@ -450,6 +508,7 @@ df_sid_monitor_geometry df_sid_layout_monitor(ld_rect bounds, double scale, int3
 
 	l.height = y - bounds.top;
 	l.panel.bottom = l.panel.top + l.height;
+	l.fits = l.fits && l.panel.bottom <= bounds.bottom;
 	return l;
 }
 
@@ -457,30 +516,52 @@ df_sid_monitor_geometry df_sid_fit_monitor(ld_rect bounds, double scale, int32_t
                                            draw_font code_font, int32_t button_text, double* out_used_scale,
                                            bool controls, bool upright)
 {
-	const int32_t available = bounds.bottom - bounds.top;
 	const double smallest = scale * 0.75;
 	int32_t detail = 0;
 	double used = smallest;
 
+	/* A few stable font sizes, rather than a different font for every pixel of a resize. */
+	for (int32_t eighth = 16; eighth > 8 && !upright; --eighth)
+	{
+		const double larger = scale * (double)eighth / 8.0;
+		if (bounds.right - bounds.left < df_px(1128.0, larger) || bounds.bottom - bounds.top < df_px(400.0, larger))
+		{
+			continue;
+		}
+		const draw_font font = df_monitor_font_code(text, (float)larger);
+		if (font != 0)
+		{
+			const int32_t buttons = controls ? df_max_i32(button_text, sid_button_text(text, font)) : 0;
+			const df_sid_monitor_geometry enlarged = df_sid_layout_monitor(bounds, larger, songs, text, font, 4,
+			                                                               buttons, controls, upright);
+			if (enlarged.fits)
+			{
+				if (out_used_scale != NULL)
+				{
+					*out_used_scale = larger;
+				}
+				bounds.top += (bounds.bottom - bounds.top - enlarged.height) / 2;
+				return df_sid_layout_monitor(bounds, larger, songs, text, font, 4, buttons, controls, upright);
+			}
+		}
+	}
+
 	for (int32_t d = 4; d >= 0; --d)
 	{
-		if (df_sid_layout_monitor(bounds, scale, songs, text, code_font, d, button_text, controls, upright).height <=
-		    available)
+		if (df_sid_layout_monitor(bounds, scale, songs, text, code_font, d, button_text, controls, upright).fits)
 		{
 			detail = d;
 			used = scale;
 			break;
 		}
-		if (df_sid_layout_monitor(bounds, smallest, songs, text, code_font, d, button_text, controls, upright).height <=
-		    available)
+		if (df_sid_layout_monitor(bounds, smallest, songs, text, code_font, d, button_text, controls, upright).fits)
 		{
 			double fits = smallest;
 			double overflows = scale;
 			for (int i = 0; i < 10; ++i)
 			{
 				const double mid = (fits + overflows) / 2.0;
-				if (df_sid_layout_monitor(bounds, mid, songs, text, code_font, d, button_text, controls, upright)
-				        .height <= available)
+				if (df_sid_layout_monitor(bounds, mid, songs, text, code_font, d, button_text, controls, upright).fits)
 				{
 					fits = mid;
 				}
@@ -499,6 +580,10 @@ df_sid_monitor_geometry df_sid_fit_monitor(ld_rect bounds, double scale, int32_t
 	{
 		*out_used_scale = used;
 	}
+	const df_sid_monitor_geometry fitted = df_sid_layout_monitor(bounds, used, songs, text, code_font, detail,
+	                                                             button_text, controls, upright);
+	if (!fitted.fits) return fitted;
+	bounds.top += (bounds.bottom - bounds.top - fitted.height) / 2;
 	return df_sid_layout_monitor(bounds, used, songs, text, code_font, detail, button_text, controls, upright);
 }
 
@@ -560,11 +645,7 @@ int32_t df_sid_monitor_measure_height(df_sid_monitor_state* s, draw_text_cache* 
 	const int32_t songs = sid_song_count(s);
 	s->measured_songs = songs;
 	const draw_font code_font = df_monitor_font_code(text, scale);
-	const int32_t mute_w =
-		df_monitor_measure_text(text, code_font, DRAW_TEXT_SINGLE_LINE, df_tt(DF_T_COMMAND_VOLUME0), 10000).width;
-	const int32_t solo_w = df_monitor_measure_text(text, code_font, DRAW_TEXT_SINGLE_LINE, df_tt(DF_T_SID_SOLO), 10000)
-	                           .width;
-	const int32_t button_text = df_max_i32(mute_w, solo_w);
+	const int32_t button_text = s->has_controls ? sid_button_text(text, code_font) : 0;
 	const ld_rect b = {0, 0, width_limit, 100000};
 	const df_sid_monitor_geometry l = df_sid_layout_monitor(b, (double)scale, songs, text, code_font, 4, button_text,
 	                                                        s->has_controls, s->upright);
@@ -575,11 +656,7 @@ static void sid_update_layout(df_sid_monitor_state* s, draw_text_cache* text, ld
 {
 	const draw_font code_font = df_monitor_font_code(text, scale);
 	const int32_t line_height = df_monitor_line_height(text, code_font);
-	const int32_t mute_w =
-		df_monitor_measure_text(text, code_font, DRAW_TEXT_SINGLE_LINE, df_tt(DF_T_COMMAND_VOLUME0), 10000).width;
-	const int32_t solo_w = df_monitor_measure_text(text, code_font, DRAW_TEXT_SINGLE_LINE, df_tt(DF_T_SID_SOLO), 10000)
-	                           .width;
-	const int32_t button_text = df_max_i32(mute_w, solo_w);
+	const int32_t button_text = s->has_controls ? sid_button_text(text, code_font) : 0;
 	const int32_t songs = sid_song_count(s);
 
 	if (!force && rect_eq(s->layout_bounds, bounds) && s->layout_scale == (double)scale &&
@@ -597,6 +674,21 @@ static void sid_update_layout(df_sid_monitor_state* s, draw_text_cache* text, ld
 	s->layout_button_width = button_text;
 	s->layout_songs = songs;
 	s->layout_upright = s->upright;
+}
+
+static void draw_voice_trace(const ui_paint_event* p, const sid_voice_view* voice, ld_rect shape, int32_t col_w,
+                             int32_t thickness, draw_color color)
+{
+	if (!rect_empty(shape) && p->scratch != NULL)
+	{
+		const size_t cols = (size_t)df_max_i32(1, (shape.right - shape.left) / col_w);
+		int32_t* ys = (int32_t*)dd_arena_alloc(p->scratch, cols * sizeof(int32_t), 4);
+		if (ys != NULL)
+		{
+			build_voice_shape(voice, shape, ys, cols);
+			draw_trace(p->rec, shape, ys, cols, thickness, color);
+		}
+	}
 }
 
 void df_sid_monitor_paint(df_sid_monitor_state* s, ui_view* view, const ui_paint_event* p)
@@ -624,15 +716,22 @@ void df_sid_monitor_paint(df_sid_monitor_state* s, ui_view* view, const ui_paint
 	}
 	(void)view;
 
+	const df_sid_monitor_geometry* l = &s->drawn;
+	if (!l->fits)
+	{
+		s->pressed = false;
+		s->canvas.cursor = UI_CURSOR_ARROW;
+		return;
+	}
+
 	df_monitor_colors colors;
 	df_monitor_colors_resolve(df_ui_app() != NULL ? df_ui_app()->theme : NULL, &colors);
 
-	const df_sid_monitor_geometry* l = &s->drawn;
 	const double used_scale = s->used_scale > 0.0 ? s->used_scale : (double)scale;
-	const draw_font code_font = df_monitor_font_code(p->text, (float)used_scale);
+	const draw_font code_font = df_monitor_font_code(p->text, used_scale > (double)scale ? (float)used_scale : scale);
 	const int32_t line_height = df_monitor_line_height(p->text, code_font);
 	const int32_t lh = df_max_i32(line_height, df_px(10.0, used_scale));
-	const int32_t pad = df_px((double)DF_MONITOR_PANEL_PADDING, used_scale);
+	const int32_t pad = sid_padding(l->compact, used_scale);
 	const int32_t radius2 = df_px(2.0, used_scale);
 	const int32_t radius3 = df_px(3.0, used_scale);
 	const int32_t thickness = df_px(2.0, used_scale);
@@ -668,7 +767,7 @@ void df_sid_monitor_paint(df_sid_monitor_state* s, ui_view* view, const ui_paint
 	                                                                      : NULL;
 	c64_sid_details details;
 	memset(&details, 0, sizeof details);
-	details.songs = 1;
+	details.songs = (uint32_t)s->layout_songs;
 	details.song = 1;
 	if (sid != NULL)
 	{
@@ -728,13 +827,13 @@ void df_sid_monitor_paint(df_sid_monitor_state* s, ui_view* view, const ui_paint
 			const draw_color raised = df_monitor_shade_color(DF_MONITOR_RAISED, 1.0f);
 			draw_list_fill_rounded_rect(p->rec, l->previous_tune, radius3, raised);
 			df_monitor_draw_text(p, code_font, DRAW_TEXT_SINGLE_LINE_CENTRE, df_cs("<"), l->previous_tune,
-			                     colors.text_muted, no_hl);
+			                     details.song > 1 ? colors.text : colors.text_faint, no_hl);
 			draw_list_fill_rounded_rect(p->rec, l->next_tune, radius3, raised);
 			df_monitor_draw_text(p, code_font, DRAW_TEXT_SINGLE_LINE_CENTRE, df_cs(">"), l->next_tune,
-			                     colors.text_muted, no_hl);
+			                     details.song < details.songs ? colors.text : colors.text_faint, no_hl);
 
 			char counter[32];
-			snprintf(counter, sizeof counter, "%" PRIu32 " / %" PRIu32, details.song, details.songs);
+			snprintf(counter, sizeof counter, "%" PRIu32 "/%" PRIu32, details.song, details.songs);
 			df_monitor_draw_text(p, code_font, DRAW_TEXT_SINGLE_LINE_CENTRE, dd_string_cstr(counter), l->tune_counter,
 			                     colors.text, no_hl);
 		}
@@ -751,6 +850,41 @@ void df_sid_monitor_paint(df_sid_monitor_state* s, ui_view* view, const ui_paint
 		const int32_t x1 = r.right - pad;
 		int32_t y = r.top + pad;
 
+		if (l->controls)
+		{
+			const bool muted = mix.muted[v];
+			const bool soloed = mix.solo == v;
+			draw_list_fill_rounded_rect(p->rec, l->mute[v], radius3,
+			                            muted ? colors.red : df_monitor_shade_color(DF_MONITOR_RAISED, 1.0f));
+			df_monitor_draw_text(p, code_font, DRAW_TEXT_SINGLE_LINE_CENTRE,
+			                     l->short_buttons ? df_cs("M") : df_tt(DF_T_COMMAND_VOLUME0), l->mute[v],
+			                     muted ? colors.text : colors.text_muted, no_hl);
+			draw_list_fill_rounded_rect(p->rec, l->solo[v], radius3,
+			                            soloed ? colors.orange : df_monitor_shade_color(DF_MONITOR_RAISED, 1.0f));
+			df_monitor_draw_text(p, code_font, DRAW_TEXT_SINGLE_LINE_CENTRE,
+			                     l->short_buttons ? df_cs("S") : df_tt(DF_T_SID_SOLO), l->solo[v],
+			                     soloed ? colors.text : colors.text_muted, no_hl);
+		}
+
+		const bool inline_buttons = l->controls && !l->buttons_wrap;
+		const c64_sid_label note = c64_sid_note_name(voice.frequency, details.clock_hz);
+		const draw_color trace_col = draw_color_with_alpha(gate ? colors.accent_light : colors.text_faint, a);
+		if (l->compact)
+		{
+			char summary[32];
+			snprintf(summary, sizeof summary, "V%" PRId32 " %s", v + 1, note.text[0] == '\0' ? "-" : note.text);
+			const int32_t right = inline_buttons ? l->mute[v].left - pad : x1;
+			const int32_t bottom = l->buttons_wrap ? l->mute[v].top - pad : r.bottom - pad;
+			const int32_t top = bottom - lh - pad;
+			const int32_t label_right = x0 + sid_text_width(p->text, code_font, df_cs("V3 C#-1"));
+			df_monitor_draw_text(p, code_font, DRAW_TEXT_SINGLE_LINE, dd_string_cstr(summary),
+			                     (ld_rect){x0, top, label_right, bottom}, draw_color_with_alpha(colors.text, a), no_hl);
+			const ld_rect trace = top > y ? (ld_rect){x0, y, x1, top - pad}
+			                              : (ld_rect){label_right + pad, y, right, bottom};
+			draw_voice_trace(p, &voice, trace, col_w, thickness, trace_col);
+			continue;
+		}
+
 		const c64_sid_label wave = c64_sid_waveform_name(voice.control);
 		const dd_string wave_str = dd_string_cstr(wave.text);
 		const int32_t wave_w = df_monitor_measure_text(p->text, code_font, DRAW_TEXT_SINGLE_LINE, wave_str, 10000)
@@ -761,35 +895,35 @@ void df_sid_monitor_paint(df_sid_monitor_state* s, ui_view* view, const ui_paint
 		const df_fmt_arg varg = df_arg_int(v + 1);
 		const dd_string vtitle_s = df_format(df_tt(DF_T_SID_VOICE_FMT), (df_fmt_args){&varg, 1},
 		                                     dd_slice_u8_make((uint8_t*)vtitle, sizeof vtitle));
-		df_monitor_draw_text(p, code_font, DRAW_TEXT_SINGLE_LINE, vtitle_s, (ld_rect){x0, y, x1 - wave_w, y + lh},
+		const int32_t title_w = sid_text_width(p->text, code_font, vtitle_s);
+		const bool show_wave = title_w + wave_w + radius3 <= x1 - x0;
+		if (title_w > x1 - x0)
+		{
+			snprintf(vtitle, sizeof vtitle, "V%" PRId32, v + 1);
+		}
+		df_monitor_draw_text(p, code_font, DRAW_TEXT_SINGLE_LINE, title_w > x1 - x0 ? dd_string_cstr(vtitle) : vtitle_s,
+		                     (ld_rect){x0, y, show_wave ? x1 - wave_w : x1, y + lh},
 		                     draw_color_with_alpha(colors.text, a), no_hl);
 
-		const ld_rect wave_r = {x1 - wave_w, y - df_px(2.0, used_scale), x1, y + lh + df_px(2.0, used_scale)};
-		draw_list_fill_rounded_rect(p->rec, wave_r, radius3, draw_color_with_alpha(colors.information, a));
-		df_monitor_draw_text(p, code_font, DRAW_TEXT_SINGLE_LINE_CENTRE, wave_str, wave_r,
-		                     draw_color_with_alpha(colors.text, a), no_hl);
+		if (show_wave)
+		{
+			const ld_rect wave_r = {x1 - wave_w, y - radius2, x1, y + lh + radius2};
+			draw_list_fill_rounded_rect(p->rec, wave_r, radius3, draw_color_with_alpha(colors.information, a));
+			df_monitor_draw_text(p, code_font, DRAW_TEXT_SINGLE_LINE_CENTRE, wave_str, wave_r,
+			                     draw_color_with_alpha(colors.text, a), no_hl);
+		}
 
 		y += lh + df_px(6.0, used_scale);
 		draw_list_fill_rect(p->rec, (ld_rect){x0, y, x1, y + 1}, df_monitor_shade_color(DF_MONITOR_LINE, a));
 		y += df_px(3.0, used_scale);
 
 		const ld_rect shape_r = {x0, y, x1, y + df_px(36.0, used_scale)};
-		if (!rect_empty(shape_r) && p->scratch != NULL)
-		{
-			const size_t cols = (size_t)df_max_i32(1, (shape_r.right - shape_r.left) / col_w);
-			int32_t* ys = (int32_t*)dd_arena_alloc(p->scratch, cols * sizeof(int32_t), 4);
-			if (ys != NULL)
-			{
-				build_voice_shape(&voice, shape_r, ys, cols);
-				const draw_color trace_col = draw_color_with_alpha(gate ? colors.accent_light : colors.text_faint, a);
-				draw_trace(p->rec, shape_r, ys, cols, thickness, trace_col);
-			}
-		}
+		draw_voice_trace(p, &voice, shape_r, col_w, thickness, trace_col);
 		y = shape_r.bottom + df_px(8.0, used_scale);
 
 		/* FREQ and ENV meter rows. */
-		const int32_t label_w = df_px(40.0, used_scale);
-		const int32_t value_w = df_px(50.0, used_scale);
+		const int32_t label_w = sid_text_width(p->text, code_font, df_cs("FREQ")) + radius3;
+		const int32_t value_w = sid_text_width(p->text, code_font, df_cs("65535")) + radius3;
 		const int32_t bar_h = df_px(12.0, used_scale);
 
 		for (int32_t m = 0; m < 2; ++m)
@@ -815,7 +949,6 @@ void df_sid_monitor_paint(df_sid_monitor_state* s, ui_view* view, const ui_paint
 		}
 
 		/* ADSR row. */
-		if (!l->compact)
 		{
 			const char* adsr_names[4] = {"A:", "D:", "S:", "R:"};
 			const int32_t adsr_vals[4] = {voice.attack, voice.decay, voice.sustain, voice.release};
@@ -838,9 +971,8 @@ void df_sid_monitor_paint(df_sid_monitor_state* s, ui_view* view, const ui_paint
 			y += lh + df_px(6.0, used_scale);
 		}
 
-		/* Gate, Note, Mute, Solo. */
+		/* Gate and note. */
 		{
-			const bool inline_buttons = l->controls && !l->buttons_wrap;
 			const int32_t row_top = inline_buttons ? l->mute[v].top : y;
 			const int32_t row_bottom = row_top + lh + df_px(4.0, used_scale);
 			const int32_t note_right = inline_buttons ? l->mute[v].left : x1;
@@ -857,27 +989,10 @@ void df_sid_monitor_paint(df_sid_monitor_state* s, ui_view* view, const ui_paint
 			}
 			df_monitor_draw_text(p, code_font, DRAW_TEXT_SINGLE_LINE_CENTRE, df_cs("GATE"), gate_r,
 			                     draw_color_with_alpha(colors.text, a), no_hl);
-
-			const c64_sid_label note = c64_sid_note_name(voice.frequency, details.clock_hz);
 			const dd_string note_s = note.text[0] == '\0' ? df_cs("-") : dd_string_cstr(note.text);
 			df_monitor_draw_text(p, code_font, DRAW_TEXT_SINGLE_LINE, note_s,
 			                     (ld_rect){gate_r.right + df_px(8.0, used_scale), row_top, note_right, row_bottom},
 			                     draw_color_with_alpha(colors.text, a), no_hl);
-
-			if (l->controls)
-			{
-				const bool muted = mix.muted[v];
-				const bool soloed = mix.solo == v;
-				draw_list_fill_rounded_rect(p->rec, l->mute[v], radius3,
-				                            muted ? colors.red : df_monitor_shade_color(DF_MONITOR_RAISED, 1.0f));
-				df_monitor_draw_text(p, code_font, DRAW_TEXT_SINGLE_LINE_CENTRE, df_tt(DF_T_COMMAND_VOLUME0),
-				                     l->mute[v], muted ? colors.text : colors.text_muted, no_hl);
-
-				draw_list_fill_rounded_rect(p->rec, l->solo[v], radius3,
-				                            soloed ? colors.orange : df_monitor_shade_color(DF_MONITOR_RAISED, 1.0f));
-				df_monitor_draw_text(p, code_font, DRAW_TEXT_SINGLE_LINE_CENTRE, df_tt(DF_T_SID_SOLO), l->solo[v],
-				                     soloed ? colors.text : colors.text_muted, no_hl);
-			}
 		}
 	}
 
@@ -998,7 +1113,8 @@ void df_sid_monitor_paint(df_sid_monitor_state* s, ui_view* view, const ui_paint
 			df_monitor_measure_text(p->text, code_font, DRAW_TEXT_SINGLE_LINE, df_tt(DF_T_SID_VOLUME), 10000).width +
 				df_px(12.0, used_scale));
 		df_monitor_draw_text(p, code_font, DRAW_TEXT_SINGLE_LINE, df_tt(DF_T_SID_VOLUME),
-		                     (ld_rect){x0, y, x0 + label_w, y + df_px(24.0, used_scale)}, colors.text_muted, no_hl);
+		                     (ld_rect){x0, y, x0 + label_w, y + df_max_i32(lh, df_px(24.0, used_scale))},
+		                     colors.text_muted, no_hl);
 		const int32_t bars_left = x0 + label_w;
 		const int32_t step_gap = df_px(3.0, used_scale);
 		const int32_t step_w = df_max_i32(1, (x1 - bars_left - step_gap * 14) / 15);
@@ -1032,8 +1148,7 @@ void df_sid_monitor_paint(df_sid_monitor_state* s, ui_view* view, const ui_paint
 		const int32_t grid_cols = by_voice ? DF_SID_REG_VOICE_COLUMNS : DF_SID_REG_COLUMNS;
 		const int32_t grid_rows = by_voice ? DF_SID_REG_VOICE_ROWS : DF_SID_REG_ROWS;
 		const int32_t cell_w = (x1 - x0 - cell_gap * (grid_cols - 1)) / grid_cols;
-		const int32_t cell_h = df_max_i32(lh * 2 + df_px(8.0, used_scale),
-		                                  (r.bottom - pad - y - cell_gap * (grid_rows - 1)) / grid_rows);
+		const int32_t cell_h = (r.bottom - pad - y - cell_gap * (grid_rows - 1)) / grid_rows;
 		const df_sid_activity activity = df_sid_register_activity(frames, frame_count);
 
 		for (int32_t i = 0; i < C64_SID_REGISTER_COUNT; ++i)
@@ -1122,7 +1237,10 @@ static void sid_invoke_part(df_sid_monitor_state* s, ui_view* view, df_sid_part 
 				const c64_sid_details d = c64_sid_render_details(h);
 				const int32_t delta = part.kind == DF_SID_PART_NEXT_TUNE ? 1 : -1;
 				const int32_t song = df_clamp_i32((int32_t)d.song + delta, 1, (int32_t)d.songs);
-				df_view_state_select_sid_song(df_view_state_instance(), song);
+				if (song != (int32_t)d.song)
+				{
+					df_view_state_select_sid_song(df_view_state_instance(), song);
+				}
 			}
 		}
 		break;
@@ -1160,7 +1278,7 @@ static void sid_invoke_part(df_sid_monitor_state* s, ui_view* view, df_sid_part 
 
 uint32_t df_sid_monitor_pointer(df_sid_monitor_state* s, ui_view* view, const ui_input* in)
 {
-	if (s == NULL || in == NULL || s->other_screen || !s->has_controls)
+	if (s == NULL || in == NULL || s->other_screen || !s->has_controls || !s->drawn.fits)
 	{
 		return UI_DEFAULT;
 	}
@@ -1271,7 +1389,7 @@ uint32_t df_sid_monitor_step(df_sid_monitor_state* s, ui_view* view, const ui_st
 
 uint32_t df_sid_monitor_snapshot(const df_sid_monitor_state* s, ui_reply* reply)
 {
-	if (s == NULL || reply == NULL)
+	if (s == NULL || reply == NULL || !s->drawn.fits)
 	{
 		return UI_DEFAULT;
 	}

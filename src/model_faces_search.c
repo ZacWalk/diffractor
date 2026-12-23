@@ -2195,19 +2195,36 @@ void df_face_search_turn_off(df_face_search* fs)
 	df_index_state_invalidate_view(fs->index, DF_VIEW_INVALID_FACES);
 }
 
-static void delete_data_db_task(dd_view_u8 payload)
+static void return_face_deletion(void* block)
 {
-	(void)payload;
-	df_database_delete_face_records(df_app_database());
+	df_face_deletion* request = (df_face_deletion*)block;
+	df_ui_post_parcel(&request->parcel, request->done);
 }
 
-void df_face_search_delete_data(df_face_search* fs)
+static void delete_data_db_task(void* block)
+{
+	df_face_deletion* request = (df_face_deletion*)block;
+	df_database* db = df_app_database();
+	df_face_search* fs = df_index_state_faces(db->state);
+	request->deleted = fs_is_current(fs, request->session) && df_database_delete_face_records(db);
+	if (request->deleted && request->forget && fs_is_current(fs, request->session))
+	{
+		request->forgotten = df_database_forget_face_book(db, request->book_generation);
+	}
+	return_face_deletion(request);
+}
+
+void df_face_search_delete_data(df_face_search* fs, df_face_deletion* request, df_ui_parcel_fn* done)
 {
 	df_face_search_turn_off(fs);
-	const dd_status st = df_async_post(DF_QUEUE_DATABASE, delete_data_db_task, df_bytes_empty());
+	request->session = df_face_search_session(fs);
+	request->done = done;
+	request->deleted = false;
+	request->forgotten = false;
+	const dd_status st = df_async_post_owned(DF_QUEUE_DATABASE, delete_data_db_task, request, return_face_deletion);
 	if (st != DD_OK)
 	{
-		/* The search is off; only the stored records remain, and deleting again removes them. */
+		/* The release has already sent the failed request back to the UI. */
 		df_log(df_cs("df_face_search_delete_data"), dd_status_name(st));
 	}
 }
@@ -2287,7 +2304,8 @@ static void apply_marks(df_face_search* fs)
 
 static void queue_marks_task(dd_view_u8 payload)
 {
-	df_face_search* fs = *(df_face_search* const*)payload.p;
+	df_face_search* fs = NULL;
+	memcpy(&fs, payload.p, sizeof fs);
 	apply_marks(fs);
 	df_face_search_queue_overview(fs);
 }
@@ -3437,14 +3455,15 @@ typedef struct scan_task_payload
 
 static void scan_task(dd_view_u8 payload)
 {
-	const scan_task_payload* p = (const scan_task_payload*)payload.p;
-	df_face_search* fs = p->fs;
+	scan_task_payload p;
+	memcpy(&p, payload.p, sizeof p);
+	df_face_search* fs = p.fs;
 
 	sys_atomic_store_u32(&fs->scan_wanted, 0u);
-	scan_pass(fs, p->session);
+	scan_pass(fs, p.session);
 	sys_atomic_store_u32(&fs->scanning, 0u);
 
-	if ((sys_atomic_load_u32(&fs->scan_wanted) != 0 || !fs_is_current(fs, p->session)) && !df_app_is_closing())
+	if ((sys_atomic_load_u32(&fs->scan_wanted) != 0 || !fs_is_current(fs, p.session)) && !df_app_is_closing())
 	{
 		df_face_search_start_scan(fs);
 	}
@@ -3453,6 +3472,7 @@ static void scan_task(dd_view_u8 payload)
 void df_face_search_start_scan(df_face_search* fs)
 {
 	sys_atomic_store_u32(&fs->scan_wanted, 1u);
+	const uint64_t session = df_face_search_session(fs);
 	const df_face_store* s = df_face_search_store(fs);
 	const bool ready = s != NULL;
 	df_face_store_release(s);
@@ -3462,15 +3482,50 @@ void df_face_search_start_scan(df_face_search* fs)
 	{
 		return;
 	}
-	if (sys_atomic_exchange_u32(&fs->scanning, 1u) != 0)
+	sys_mutex_lock_exclusive(&fs->rw);
+	if (session != fs->session || sys_atomic_exchange_u32(&fs->scanning, 1u) != 0)
 	{
+		sys_mutex_unlock_exclusive(&fs->rw);
 		return;
 	}
 
-	scan_task_payload p = {fs, df_face_search_session(fs)};
-	if (df_async_post(DF_QUEUE_FACES, scan_task, DF_PAYLOAD(p)) != DD_OK)
+	scan_task_payload p = {fs, session};
+	const bool retry = fs->progress.retry_at_ms != 0 || fs->progress.schedule_failed;
+	fs->progress.retry_at_ms = 0;
+	fs->progress.schedule_failed = false;
+	sys_mutex_unlock_exclusive(&fs->rw);
+
+	const dd_status st = df_async_post(DF_QUEUE_FACES, scan_task, DF_PAYLOAD(p));
+	if (st != DD_OK)
 	{
+		df_log(df_cs("df_face_search_start_scan"), dd_status_name(st));
+		const uint64_t next = df_now_ms() + 1000u;
+		sys_mutex_lock_exclusive(&fs->rw);
+		if (fs->session == p.session)
+		{
+			fs->progress.schedule_failed = retry;
+			fs->progress.retry_at_ms = retry ? 0 : next;
+		}
+		else if (df_face_search_is_enabled(fs) && sys_atomic_load_u32(&fs->scan_wanted) != 0)
+		{
+			/* A new session may have asked for a pass while the old post held the scanning flag. */
+			fs->progress.retry_at_ms = next;
+		}
 		sys_atomic_store_u32(&fs->scanning, 0u);
+		sys_mutex_unlock_exclusive(&fs->rw);
+	}
+	if (retry)
+	{
+		df_index_state_invalidate_view(fs->index, DF_VIEW_INVALID_FACES);
+	}
+}
+
+void df_face_search_retry_due(df_face_search* fs, uint64_t now_ms)
+{
+	const uint64_t due = df_face_search_progress(fs).retry_at_ms;
+	if (due != 0 && now_ms >= due && !df_app_is_closing())
+	{
+		df_face_search_start_scan(fs);
 	}
 }
 
@@ -3745,7 +3800,8 @@ static bool overview_cancel_cb(void* vctx)
 
 static void overview_task(dd_view_u8 payload)
 {
-	df_face_search* fs = *(df_face_search* const*)payload.p;
+	df_face_search* fs = NULL;
+	memcpy(&fs, payload.p, sizeof fs);
 	if (!fs_is_live(fs))
 	{
 		return;

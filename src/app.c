@@ -45,6 +45,7 @@
 #include "platform_media_shell.h"
 #include "ui_dialog.h"
 #include "ui_elements.h"
+#include "ui_map_common.h"
 #include "ui_view.h"
 #include "util_crash_files_db.h"
 #include "util_spell.h"
@@ -200,6 +201,7 @@ typedef struct df_app_state
 	bool instance_claim_retry;
 	double next_instance_claim;
 	double next_face_book_poll;
+	double next_face_scan_poll;
 
 	/* Folder watcher */
 	sys_watch* folder_watch;
@@ -238,8 +240,11 @@ static const ui_slot main_slots[] = {
 	{.slot = DF_SLOT_TITLE, .dock = UI_TOP},
 	{.slot = DF_SLOT_STATUS, .dock = UI_BOTTOM},
 	{.slot = DF_SLOT_SIDEBAR, .dock = UI_LEFT, .split = {.initial = 260, .min = 64, .max_divisor = 3}},
-	{.slot = DF_SLOT_TOOLS, .dock = UI_RIGHT, .split = {.initial = 300, .min = 64, .max_divisor = 3}, .hidden = 1},
-	{.slot = DF_SLOT_EDIT_PANEL, .dock = UI_RIGHT, .hidden = 1},
+	{.slot = DF_SLOT_TOOLS, .dock = UI_RIGHT, .split = {.initial = 300, .min = 240, .max_divisor = 2}, .hidden = 1},
+	{.slot = DF_SLOT_EDIT_PANEL,
+     .dock = UI_RIGHT,
+     .split = {.initial = 300, .min = 240, .max_divisor = 2},
+     .hidden = 1},
 	{.slot = DF_SLOT_STRIP, .dock = UI_BOTTOM, .split = {.initial = 150, .min = 96, .max = 400}, .hidden = 1},
 	{.slot = DF_SLOT_CLIENT, .dock = UI_FILL},
 };
@@ -693,9 +698,22 @@ static void load_options(const sys_settings* store)
 	}
 }
 
-static void remember_sidebar_width(void)
+static void remember_panel_widths(void)
 {
 	ui_window* w = df_frame_window();
+	if (w != NULL)
+	{
+		const float edit = ui_window_slot_size(w, DF_SLOT_EDIT_PANEL);
+		const float faces = ui_window_slot_size(w, DF_SLOT_TOOLS);
+		if (edit > 0.0f)
+		{
+			df_settings_set_view_splitter(df_setting(), DF_VIEW_TYPE_EDIT, (int32_t)lroundf(edit));
+		}
+		if (faces > 0.0f)
+		{
+			df_settings_set_view_splitter(df_setting(), DF_VIEW_TYPE_FACES, (int32_t)lroundf(faces));
+		}
+	}
 	if (w != NULL && state.sidebar_slot_width > 0.0f)
 	{
 		const float width = ui_window_slot_size(w, DF_SLOT_SIDEBAR);
@@ -734,7 +752,7 @@ void df_frame_save_options(bool search_only)
 
 	if (!search_only)
 	{
-		remember_sidebar_width();
+		remember_panel_widths();
 		df_recent_state_write(&vs->recent_folders, df_cs(""), df_cs("recent_folders"), store);
 		df_recent_state_write(&vs->recent_searches, df_cs(""), df_cs("recent_searches"), store);
 		df_recent_state_write(&vs->recent_apps, df_cs(""), df_cs("recent_apps"), store);
@@ -780,6 +798,11 @@ static bool view_gives_way(void)
 		}
 	}
 	if (state.active_view == DF_VIEW_TYPE_EDIT && df_frame_edit_has_changes())
+	{
+		return false;
+	}
+	if (state.active_view == DF_VIEW_TYPE_MOVIE &&
+	    (df_movie_view_has_unsaved_changes() || df_movie_view_project_io_active()))
 	{
 		return false;
 	}
@@ -1131,7 +1154,7 @@ static void apply_updates_task(void* block)
 	df_update_apply_payload* p = (df_update_apply_payload*)block;
 
 	df_settings* s = df_setting();
-	s->default_location = p->gps;
+	if (df_gps_is_valid(p->gps)) s->default_location = p->gps;
 	df_text_copy(dd_slice_of(s->available_version, sizeof s->available_version), df_cs(p->version));
 	df_text_copy(dd_slice_of(s->available_test_version, sizeof s->available_test_version), df_cs(p->test_version));
 	s->first_run_ever = false;
@@ -1168,16 +1191,17 @@ static void send_crash_reports_task(dd_view_u8 payload)
 
 static void update_check_web_task(dd_view_u8 payload)
 {
-	(void)payload;
-	const df_settings* s = df_setting();
+	if (payload.len != sizeof(bool) || !df_network_allowed()) return;
+	bool first_run;
+	memcpy(&first_run, payload.p, sizeof first_run);
 	const dd_string ver = df_app_version_text();
 	const dd_string bld = df_app_build_text();
 	const dd_string os_desc = pf_system_description();
 
 	char url_buf[1024];
 	const int n = snprintf(url_buf, sizeof url_buf, "https://diffractor.com/ver?v=%.*s&b=%.*s&f=%s&os=%.*s",
-	                       (int)ver.len, (const char*)ver.p, (int)bld.len, (const char*)bld.p,
-	                       s->first_run_ever ? "1" : "0", (int)os_desc.len, (const char*)os_desc.p);
+	                       (int)ver.len, (const char*)ver.p, (int)bld.len, (const char*)bld.p, first_run ? "1" : "0",
+	                       (int)os_desc.len, (const char*)os_desc.p);
 	if (n <= 0 || (size_t)n >= sizeof url_buf)
 	{
 		return;
@@ -1186,12 +1210,13 @@ static void update_check_web_task(dd_view_u8 payload)
 	const dd_allocator* alloc = df_alloc();
 	uint8_t scratch_buf[8192];
 	dd_arena scratch;
-	dd_arena_init(&scratch, dd_slice_u8_make(scratch_buf, sizeof scratch_buf));
+	dd_arena_init_growable_over(&scratch, dd_slice_of(scratch_buf, sizeof scratch_buf), alloc, 8192);
 	dd_pack pack = {.alloc = alloc};
 	const web_response* resp = NULL;
-	const web_request req = {0};
+	const web_request req = {.max_response_bytes = 65536};
 	if (web_fetch(df_cs(url_buf), &req, &scratch, &pack, &resp, NULL) != DD_OK || resp == NULL)
 	{
+		dd_arena_free(&scratch);
 		return;
 	}
 
@@ -1204,18 +1229,13 @@ static void update_check_web_task(dd_view_u8 payload)
 		    json != NULL)
 		{
 			const txt_json_node root = txt_json_root(json);
-			df_update_apply_payload* out = (df_update_apply_payload*)alloc->alloc(alloc->ctx, sizeof *out);
+			const dd_string cur_ver = df_update_version(json);
+			df_update_apply_payload* out = cur_ver.len != 0 ? alloc->alloc(alloc->ctx, sizeof *out) : NULL;
 			if (out != NULL)
 			{
 				memset(out, 0, sizeof *out);
-				out->gps = s->default_location;
-				const txt_json_node cur_node = txt_json_find(json, root, df_cs("current_version"));
 				const txt_json_node tst_node = txt_json_find(json, root, df_cs("test_version"));
 				const txt_json_node lat_node = txt_json_find(json, root, df_cs("latlon"));
-				const dd_string cur_ver = (cur_node != TXT_JSON_NONE &&
-				                           txt_json_kind_of(json, cur_node) == TXT_JSON_STRING)
-				                              ? txt_json_string(json, cur_node)
-				                              : df_string_empty();
 				const dd_string tst_ver = (tst_node != TXT_JSON_NONE &&
 				                           txt_json_kind_of(json, tst_node) == TXT_JSON_STRING)
 				                              ? txt_json_string(json, tst_node)
@@ -1226,7 +1246,7 @@ static void update_check_web_task(dd_view_u8 payload)
 				                             : df_string_empty();
 				df_text_copy(dd_slice_of(out->version, sizeof out->version), cur_ver);
 				df_text_copy(dd_slice_of(out->test_version, sizeof out->test_version), tst_ver);
-				out->gps = parse_coordinates(latlon, out->gps);
+				out->gps = parse_coordinates(latlon, df_gps_empty());
 
 				/* Refused, the result is released: the next start checks again. */
 				(void)df_ui_post_owned(apply_updates_task, out, apply_updates_release);
@@ -1242,14 +1262,18 @@ static void update_check_web_task(dd_view_u8 payload)
 	{
 		dd_block_free(&resp->block, alloc);
 	}
+	dd_arena_free(&scratch);
 }
 
 static void check_for_updates_and_location(void)
 {
 	if (!df_store_build())
 	{
-		/* Unchecked: refused only while closing; unsent reports wait for the next start. */
-		(void)df_async_post(DF_QUEUE_WEB, send_crash_reports_task, df_bytes_empty());
+		const dd_status posted = df_async_post(DF_QUEUE_WEB, send_crash_reports_task, df_bytes_empty());
+		if (posted != DD_OK)
+		{
+			df_log(df_cs("queue crash reports"), dd_status_name(posted));
+		}
 	}
 
 	if (df_network_allowed() && !df_package_updates())
@@ -1258,7 +1282,7 @@ static void check_for_updates_and_location(void)
 		if (s->first_run_today && s->check_for_updates)
 		{
 			/* Unchecked: refused only while closing; the next start checks. */
-			(void)df_async_post(DF_QUEUE_WEB, update_check_web_task, df_bytes_empty());
+			(void)df_async_post(DF_QUEUE_WEB, update_check_web_task, DF_PAYLOAD(s->first_run_ever));
 		}
 	}
 }
@@ -1294,6 +1318,10 @@ static void can_write_movies_task(dd_view_u8 payload)
 	}
 	state.can_write_movies = can_write;
 	state.can_write_movies_known = true;
+	if (state.active_view == DF_VIEW_TYPE_MOVIE)
+	{
+		df_view_movie_ops.refresh(df_view_state_instance());
+	}
 	df_frame_invalidate_view(DF_VIEW_INVALID_COMMAND_STATE);
 }
 
@@ -1648,7 +1676,7 @@ void df_frame_select_from_selector(uint64_t item_key, uint16_t mods)
 			df_item_set_init(&range);
 			if (df_view_selector_selection_range(item_key, &range) == DD_OK)
 			{
-				df_view_state_select_items(vs, &range, primary);
+				df_view_state_select_items(vs, &range, primary ? DF_SELECT_ADD : DF_SELECT_REPLACE);
 			}
 			df_item_set_free(&range);
 		}
@@ -1744,11 +1772,6 @@ void df_frame_view_changed(df_view_type view)
 	if (view == DF_VIEW_TYPE_LOCATE && df_setting()->locate_only_without_location && !df_locate_view_reviews_nearby())
 	{
 		bool has_gps = false;
-		const df_item* focus = df_listing_find(&vs->listing, vs->focus_key);
-		if (focus != NULL && df_item_has_gps(focus))
-		{
-			has_gps = true;
-		}
 		for (size_t i = 0; !has_gps && i < vs->selected.items.count; i++)
 		{
 			const df_item* sel = (const df_item*)df_array_at(&vs->selected.items, i);
@@ -1908,6 +1931,10 @@ void df_frame_focus_view(void)
 	if (ops != NULL && ops->view != NULL)
 	{
 		ui_window_set_focus(w, ops->view());
+		if (state.active_view == DF_VIEW_TYPE_MOVIE)
+		{
+			df_movie_view_focus_timeline();
+		}
 	}
 }
 
@@ -3405,7 +3432,9 @@ void df_frame_complete_pending_events(void)
 		{
 			if (df_index_state_is_init_complete(&state.index))
 			{
-				df_index_state_queue_update_presence(&state.index, &vs->display_items);
+				/* Scans publish dates and checksums to the live listing before the next regroup. */
+				const df_item_set listed = {.items = vs->listing.items};
+				df_index_state_queue_update_presence(&state.index, &listed);
 			}
 		}
 
@@ -3695,6 +3724,12 @@ static void tick(void)
 		(void)df_frame_finish_recording(dd_slice_of(sum_buf, sizeof sum_buf));
 	}
 
+	if (now >= state.next_face_scan_poll)
+	{
+		state.next_face_scan_poll = now + 1.0;
+		df_face_search_retry_due(state.index.faces, df_now_ms());
+	}
+
 	if (df_face_search_book_needs_polling(state.index.faces) && now >= state.next_face_book_poll)
 	{
 		state.next_face_book_poll = now + 2.0;
@@ -3967,7 +4002,7 @@ bool df_frame_can_exit(void)
 	{
 		return false;
 	}
-	remember_sidebar_width();
+	remember_panel_widths();
 	return true;
 }
 
@@ -4034,6 +4069,78 @@ static uint32_t handle_window_drop(const ui_event* e, ui_reply* reply)
 	return UI_DEFAULT;
 }
 
+static ui_theme task_theme(const ui_view* view)
+{
+	const ui_app_def* tables = view->window != NULL ? ui_window_tables(view->window) : NULL;
+	ui_theme theme;
+	if (tables != NULL && tables->theme != NULL)
+	{
+		ui_theme_resolve(tables->theme, &theme);
+	}
+	else
+	{
+		ui_theme_defaults(!pf_is_running() || pf_system_appearance().dark, &theme);
+	}
+	return theme;
+}
+
+bool df_frame_task_event(ui_view* view, const ui_event* e, df_view_type type)
+{
+	if (e->type == UI_EV_PAINT)
+	{
+		const ui_def* d = ui_def_find(view, e->id);
+		if (d == NULL || d->kind != UI_CANVAS || d->icon == 0)
+		{
+			return false;
+		}
+		const ui_paint_event* p = &e->in.paint;
+		const draw_font_desc desc = {.family = DD_STR("FluentSystemIcons-Resizable"),
+		                             .size = 30.0f * p->scale,
+		                             .weight = 400};
+		draw_font font = 0;
+		if (p->text != NULL && draw_font_make(p->text, &desc, &font) == DD_OK)
+		{
+			const ui_theme theme = task_theme(view);
+			const uint32_t ink = type == DF_VIEW_TYPE_OPTIONS ? UINT32_C(0xFFC7782D) : theme.text;
+			df_draw_icon(p, &theme, font, d->icon, (ld_rectf){0, 0, d->width, d->height}, ui_color_draw(ink),
+			             (draw_color){0});
+		}
+		return true;
+	}
+	if (e->type != UI_EV_OPENED && e->type != UI_EV_RESIZED && e->type != UI_EV_COMMIT)
+	{
+		return false;
+	}
+	if (view->def[0].kind != UI_SPLIT || (e->type == UI_EV_COMMIT && e->id != view->def[0].id))
+	{
+		return false;
+	}
+	/* The split stores a leading fraction; remember the trailing width in dips, even across window resizes. */
+	const ui_theme theme = task_theme(view);
+	const float rail = (float)((view->def[1].flags & UI_SCROLL_SPLIT_RAIL) ? theme.metrics.scroll_bar
+	                                                                       : theme.metrics.splitter);
+	const float room = view->bounds.width - rail;
+	if (e->type == UI_EV_COMMIT)
+	{
+		if (room > 0.0f &&
+		    df_settings_set_view_splitter(df_setting(), type, (int32_t)lround((double)room * (1.0 - e->in.number))))
+		{
+			df_frame_invalidate_view(DF_VIEW_INVALID_OPTIONS_SAVE);
+		}
+		return true;
+	}
+	ui_split_state* split = ui_state(view, view->def[0].id);
+	if (room > 0.0f && split->dragging == 0)
+	{
+		const int32_t saved = df_settings_view_splitter(df_setting(), type);
+		const float width = saved > 0 ? (float)saved : 360.0f;
+		const float least = fminf((float)view->def[0].min, room * 0.5f);
+		split->position = 1.0f - df_clamp_f32(width, least, room - least) / room;
+		ui_update(view, view->def[0].id);
+	}
+	return false;
+}
+
 uint32_t df_frame_common_event(ui_view* view, const ui_event* e, ui_reply* reply)
 {
 	switch (e->type)
@@ -4090,6 +4197,20 @@ uint32_t df_frame_common_event(ui_view* view, const ui_event* e, ui_reply* reply
 			return UI_DONE;
 		}
 		return UI_DEFAULT;
+
+	case UI_EV_CANCEL:
+	{
+		/* Entries consume Escape. A cancelled drag or inline rename must not close the task. */
+		const ui_def* field = view != NULL ? ui_def_find(view, e->id) : NULL;
+		if (field != NULL && (field->kind == UI_EDIT || field->kind == UI_TEXT_AREA || field->kind == UI_NUMBER) &&
+		    !df_view_state_is_items_or_media_view(df_view_state_instance()) && view->window != NULL &&
+		    (view == ui_window_view(view->window, DF_SLOT_CLIENT) ||
+		     view == ui_window_view(view->window, DF_SLOT_EDIT_PANEL)))
+		{
+			return handle_window_key(&(ui_input){.kind = UI_IN_KEY_DOWN, .key = UI_KEY_ESCAPE});
+		}
+		return UI_DEFAULT;
+	}
 
 	case UI_EV_KEY:
 		if (e->in.input.kind == UI_IN_KEY_DOWN)
@@ -4327,6 +4448,8 @@ dd_status df_frame_start_window(bool offscreen, dd_error* error)
 		sidebar_width = df_sidebar_preferred_width(pf_text_cache(), scale);
 	}
 	ui_window_set_slot_size(w, DF_SLOT_SIDEBAR, (float)sidebar_width);
+	ui_window_set_slot_size(w, DF_SLOT_EDIT_PANEL, (float)df_settings_view_splitter(s, DF_VIEW_TYPE_EDIT));
+	ui_window_set_slot_size(w, DF_SLOT_TOOLS, (float)df_settings_view_splitter(s, DF_VIEW_TYPE_FACES));
 	state.sidebar_slot_width = (float)sidebar_width;
 
 	df_view_state* vs = df_view_state_instance();
@@ -4701,15 +4824,12 @@ dd_status df_app_start(void* ctx, const pf_start* start)
 		{
 			char data_buf[DF_PATH_CAP];
 			dd_string data_folder = df_string_empty();
-			if (pf_app_data_folder(dd_slice_of(data_buf, sizeof data_buf), &data_folder) == DD_OK &&
-			    data_folder.len > 0)
+			dd_status read_status = pf_app_data_folder(dd_slice_of(data_buf, sizeof data_buf), &data_folder);
+			if (read_status == DD_OK && data_folder.len > 0)
 			{
-				uint8_t scratch_buf[4096];
-				dd_arena scratch;
-				dd_arena_init(&scratch, dd_slice_u8_make(scratch_buf, sizeof scratch_buf));
 				web_crash_reports reports = {0};
-				if (web_crash_read_pending(data_folder, df_cs("diffractor"), &scratch, df_alloc(), &reports, NULL) ==
-				    DD_OK)
+				read_status = df_read_crash_reports(data_folder, &reports);
+				if (read_status == DD_OK)
 				{
 					const web_crash_policy policy = {
 						.run_may_report = df_run_reports_to_diffractor(),
@@ -4719,6 +4839,10 @@ dd_status df_app_start(void* ctx, const pf_start* start)
 					static df_crash_files_scratch report_scratch;
 					df_collect_crash_reports(df_crash_files(), &reports, &policy, &report_scratch);
 				}
+			}
+			if (read_status != DD_OK)
+			{
+				df_log(df_cs("reading crash reports"), dd_status_name(read_status));
 			}
 		}
 	}
@@ -4838,6 +4962,7 @@ void df_app_stop(void* ctx)
 	   which write what is pending and close their databases on their own threads (database_stopping). */
 	df_async_stop_pool();
 	df_async_stop();
+	df_map_osm_host_shutdown();
 	df_command_status_discard_at_shutdown();
 	df_mcp_end_jobs();
 	df_selection_transfer_discard_at_shutdown();
@@ -5653,7 +5778,10 @@ bool df_frame_test_top_chrome(void)
 		const ui_input escape = {.kind = UI_IN_KEY_DOWN, .key = UI_KEY_ESCAPE};
 		(void)ui_window_input(w, &escape);
 		task_ok = task_ok && !ui_window_may_close(w) && vs->view_mode == DF_VIEW_TYPE_ITEMS && ui_window_may_close(w);
-		const df_view_type history_views[] = {DF_VIEW_TYPE_EXPLORE, DF_VIEW_TYPE_FACES};
+		const df_view_type history_views[] = {DF_VIEW_TYPE_EXPLORE, DF_VIEW_TYPE_FACES,  DF_VIEW_TYPE_EDIT,
+		                                      DF_VIEW_TYPE_RENAME,  DF_VIEW_TYPE_BATCH,  DF_VIEW_TYPE_IMPORT,
+		                                      DF_VIEW_TYPE_SYNC,    DF_VIEW_TYPE_LOCATE, DF_VIEW_TYPE_TAGS,
+		                                      DF_VIEW_TYPE_MOVIE};
 		hc.body_size = 32.0f;
 		history_ok = true;
 		for (size_t i = 0; i < sizeof history_views / sizeof history_views[0]; ++i)
@@ -5669,6 +5797,7 @@ bool df_frame_test_top_chrome(void)
 			}
 			const ui_snapshot_node* close = frame_test_chrome_node(snap, title, DF_TITLE_CLOSE_VIEW);
 			const ui_snapshot_node* maximise = frame_test_chrome_node(snap, title, DF_TITLE_MAXIMISE);
+			const ui_snapshot_node* label = frame_test_chrome_node(snap, title, DF_TITLE_VIEW_TITLE);
 			const ui_snapshot_node_list nodes = ui_snapshot_nodes(snap);
 			size_t exits = 0;
 			for (size_t j = 0; j < nodes.len; ++j)
@@ -5680,7 +5809,11 @@ bool df_frame_test_top_chrome(void)
 					++exits;
 				}
 			}
-			history_ok &= exits == 1 && close != NULL && maximise != NULL && close->command == DF_CMD_VIEW_CLOSE &&
+			history_ok &= label != NULL && label->width > 0 && maximise != NULL &&
+			              label->x + label->width <= maximise->x &&
+			              frame_test_chrome_node(snap, title, DF_TITLE_ADDRESS) == NULL &&
+			              frame_test_chrome_node(snap, status, DF_STATUS_ITEM_FILTER) == NULL && exits == 1 &&
+			              close != NULL && close->command == DF_CMD_VIEW_CLOSE &&
 			              close->x >= maximise->x + maximise->width && close->x + close->width <= narrow.width &&
 			              ui_window_hit(w, frame_test_chrome_centre(close)) == UI_HIT_CLIENT &&
 			              frame_test_chrome_icon_label(&frame, title, close, DF_ICON_BACK,
@@ -5688,6 +5821,8 @@ bool df_frame_test_top_chrome(void)
 			dd_block_free(&snap->block, alloc);
 		}
 		df_view_state_set_view_mode(vs, DF_VIEW_TYPE_ITEMS);
+		df_locate_view_reset();
+		df_edit_view_reset();
 		if (make_movie)
 		{
 			df_movie_view_state_free(&state.movie_view_state);
@@ -5761,6 +5896,8 @@ df_photo_edit_test_layout df_frame_test_photo_edit_layout(void)
 	{
 		ui_window_show_slot(w, DF_SLOT_SIDEBAR, false);
 		ui_window_show_slot(w, DF_SLOT_STRIP, true);
+		vs->view_mode = DF_VIEW_TYPE_ITEMS;
+		df_toolbar_sync(vs);
 		vs->view_mode = DF_VIEW_TYPE_EDIT;
 		ui_frame frame;
 		dd_pack pack = {.alloc = df_alloc()};
@@ -5773,7 +5910,8 @@ df_photo_edit_test_layout df_frame_test_photo_edit_layout(void)
 			if (ui_window_snapshot(w, &pack, &snap) == DD_OK)
 			{
 				const ui_snapshot_node* preview = frame_test_chrome_node(snap, status, DF_STATUS_EDIT_PREVIEW);
-				const bool matches = preview != NULL && preview->command == DF_CMD_EDIT_ITEM_PREVIEW &&
+				const ui_snapshot_node* save = frame_test_chrome_node(snap, status, DF_STATUS_BOTTOM_BUTTON);
+				const bool matches = save != NULL && preview != NULL && preview->command == DF_CMD_EDIT_ITEM_PREVIEW &&
 				                     ((preview->state & UI_STATE_CHECKED) != 0) == (checked != 0) &&
 				                     frame_test_preview_accent(&frame, status, preview, theme.accent) == (checked != 0);
 				if (checked)
@@ -5789,7 +5927,7 @@ df_photo_edit_test_layout df_frame_test_photo_edit_layout(void)
 		}
 		result.split_layout = strip->bounds.width > 0.0f && strip->bounds.width == edit->bounds.width &&
 		                      strip->bounds.x == edit->bounds.x &&
-		                      panel->bounds.x == edit->bounds.x + edit->bounds.width &&
+		                      panel->bounds.x == edit->bounds.x + edit->bounds.width + theme.metrics.splitter &&
 		                      panel->bounds.y == edit->bounds.y && panel->bounds.height > edit->bounds.height &&
 		                      fabsf(panel->bounds.y + panel->bounds.height - strip->bounds.y - strip->bounds.height) <
 		                          0.1f;
@@ -6691,6 +6829,35 @@ df_escape_routing_result df_frame_test_escape_routing(void)
 		}
 		df_movie_view_state_free(&state.movie_view_state);
 		state.movie_view_state = saved_movie;
+
+		const df_view_type tasks[] = {DF_VIEW_TYPE_EDIT,    DF_VIEW_TYPE_BATCH,  DF_VIEW_TYPE_IMPORT,
+		                              DF_VIEW_TYPE_SYNC,    DF_VIEW_TYPE_LOCATE, DF_VIEW_TYPE_TAGS,
+		                              DF_VIEW_TYPE_EXPLORE, DF_VIEW_TYPE_FACES};
+		result.other_tasks_closed = true;
+		for (size_t i = 0; i < sizeof tasks / sizeof tasks[0]; ++i)
+		{
+			df_view_state_set_view_mode(vs, tasks[i]);
+			ui_window_set_focus(w, &client.base);
+			(void)ui_window_input(w, &esc);
+			result.other_tasks_closed &= vs->view_mode == DF_VIEW_TYPE_ITEMS;
+			df_view_state_set_view_mode(vs, DF_VIEW_TYPE_ITEMS);
+		}
+
+		df_view_state_set_view_mode(vs, DF_VIEW_TYPE_RENAME);
+		ui_view* rename_view = df_view_rename_ops.view();
+		if (ui_window_set_view(w, DF_SLOT_CLIENT, rename_view, df_view_rename_ops.fn, vs) == DD_OK)
+		{
+			for (uint32_t i = 0; i < rename_view->count; ++i)
+			{
+				if (rename_view->def[i].kind == UI_EDIT && ui_focus(rename_view, rename_view->def[i].id))
+				{
+					(void)ui_window_input(w, &esc);
+					result.rename_field_closed = vs->view_mode == DF_VIEW_TYPE_ITEMS;
+					break;
+				}
+			}
+		}
+		df_view_state_set_view_mode(vs, DF_VIEW_TYPE_ITEMS);
 	}
 	frame_test_window_destroy(&hc, w, wmem, wsize);
 	state.active_view = saved_view;

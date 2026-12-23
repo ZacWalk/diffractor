@@ -50,7 +50,7 @@ typedef struct df_tracker_grid_fit
 	int32_t visible_channels;
 } df_tracker_grid_fit;
 
-/* Computes how many channels and which detail level fit within width at char_width. */
+/* Computes how many complete channels fit, up to the header limit. Zero if not even a note fits. */
 df_tracker_grid_fit df_tracker_fit_grid(dd_string cell, int32_t channels, double width, double char_width);
 
 /* Formats a note (1..128) as "C#5" into out. Empty for out-of-range. */
@@ -114,6 +114,8 @@ typedef struct df_tracker_monitor_state
 	int32_t visible_header_count;
 	int32_t visible_toggle_count;
 	float layout_scale;
+	float font_scale;
+	bool too_small; /* After paint: show Expand instead of a partial monitor. */
 
 	/* Pointer interaction state. */
 	df_tracker_part hot;
@@ -142,7 +144,7 @@ void df_tracker_monitor_paint(df_tracker_monitor_state* s, ui_view* view, const 
 /* Handles UI_EV_POINTER (hover, click on Follow/arrows/mute/solo, and wheel row scrolling). UI thread. */
 uint32_t df_tracker_monitor_pointer(df_tracker_monitor_state* s, ui_view* view, const ui_input* in);
 
-/* Handles UI_EV_KEY. UI thread. */
+/* Handles UI_EV_KEY (Left/Right page through channels when needed, Space plays). UI thread. */
 uint32_t df_tracker_monitor_key(df_tracker_monitor_state* s, ui_view* view, const ui_input* in);
 
 /* Handles UI_EV_STEP to drive smooth scrolling and level meter updates. UI thread. */

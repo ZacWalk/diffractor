@@ -1619,22 +1619,36 @@ static void should_reach_every_month_block_in_the_calendar(dd_test* t)
 	df_calendar_chart_cell raised_cells[12];
 	build_test_calendar_chart(t, extent, &style, true, &raised, raised_cells);
 
-	int32_t raised_top = extent.height;
+	// A lifted month must not move the hit target out from under the pointer.
+	const df_image* pixels = df_chart_surface_pixels(&raised);
+	int32_t changed_hits = 0;
 	for (int32_t y = 0; y < extent.height; ++y)
 	{
 		for (int32_t x = 0; x < extent.width; ++x)
 		{
-			if (df_chart_surface_id_at(&raised, (ld_point){x, y}) == 6 && y < raised_top)
+			const ld_point at = {x, y};
+			if (df_chart_surface_id_at(&raised, at) != df_chart_surface_id_at(&chart, at))
 			{
-				raised_top = y;
+				++changed_hits;
 			}
 		}
 	}
 
-	df_expect_bool_eq(t, true, raised_top < top[6], "a hovered month floats above the row", __FILE__, __LINE__);
+	df_expect_i32_eq(t, 0, changed_hits, "hover preserves every calendar hit", __FILE__, __LINE__);
+	const int32_t center = (cells[5].cell.left + cells[5].cell.right) / 2;
+	df_expect_bool_eq(t, true, pixels != NULL && image_get_pixel(pixels, center, top[6] - style.lift) != 0,
+	                  "a hovered month floats above the row", __FILE__, __LINE__);
 
 	df_chart_surface_free(&raised);
 	df_chart_surface_free(&chart);
+}
+
+static void should_retest_calendar_hover_after_refresh_and_pan(dd_test* t)
+{
+	df_sidebar_init(NULL);
+	DD_EXPECT(t, df_sidebar_test_calendar_hover(1));
+	DD_EXPECT(t, df_sidebar_test_calendar_hover(2));
+	df_sidebar_reset();
 }
 
 static void should_draw_sloped_calendar_faces(dd_test* t)
@@ -2920,6 +2934,7 @@ static const dd_test_case render_cases[] = {
 	{"Should scale month blocks logarithmically", should_scale_month_blocks_logarithmically},
 	{"Should point at the pie chart wedge that was drawn", should_point_at_the_pie_wedge_that_was_drawn},
 	{"Should reach every month block in the calendar chart", should_reach_every_month_block_in_the_calendar},
+	{"Should retest calendar hover after refresh and pan", should_retest_calendar_hover_after_refresh_and_pan},
 	{"Should draw sloped calendar faces", should_draw_sloped_calendar_faces},
 	{"Should keep an overlapped calendar month selectable", should_keep_an_overlapped_month_selectable},
 

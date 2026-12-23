@@ -130,8 +130,11 @@ typedef struct df_music_visualizer_state
 void df_music_visualizer_init(df_music_visualizer_state* s, struct df_display_state* display, bool fullscreen,
                               bool other_screen);
 
-/* Measures the visualiser band height in pixels for inner_width and scale. UI thread. */
-int32_t df_music_visualizer_band_height(int32_t inner_width, float scale, bool fullscreen);
+/* The centred spectrum inside the available preview, in device pixels. */
+ld_rect df_music_visualizer_band(ld_rect bounds);
+
+/* Maps the FFT peak to a fraction of the available bar height. */
+float df_music_visualizer_level(int32_t peak, int32_t bar);
 
 /* Paints the resting line and 32-bar stereo spectrum into p. UI thread (paint). */
 void df_music_visualizer_paint(df_music_visualizer_state* s, const ui_paint_event* p);

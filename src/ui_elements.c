@@ -265,8 +265,8 @@ void df_draw_badge(const ui_paint_event* p, const ui_theme* theme, draw_font tex
 			        DD_OK &&
 			    layout != NULL)
 			{
-				const int32_t y = text_px.top + (h - layout->extent.height) / 2;
-				draw_list_text(p->rec, layout, (ld_point){text_px.left, y}, fg, (draw_highlight_view){NULL, 0});
+				draw_list_text(p->rec, layout, (ld_point){text_px.left, text_px.top}, fg,
+				               (draw_highlight_view){NULL, 0});
 			}
 		}
 	}

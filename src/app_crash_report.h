@@ -30,6 +30,8 @@ dd_string df_crash_report_text(dd_slice_u8 out);
 /* Writes df_crash_report_text into sys_crash_set_text. */
 void df_keep_crash_report_text(void);
 
+dd_status df_read_crash_reports(dd_string folder, web_crash_reports* reports);
+
 /* Records the files the runs that wrote these reports had open when they crashed, for this release line. */
 size_t df_record_reported_crash_files(struct df_crash_files_db* files, const web_crash_reports* reports,
                                       struct df_crash_files_scratch* scratch);

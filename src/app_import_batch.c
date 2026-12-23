@@ -796,6 +796,12 @@ dd_status df_run_import_batch(struct df_index_state* index, const df_import_batc
 
 	out->imported = copied.created.count;
 	out->dates_not_set = copied.dates_unset;
+	if (copied.sidecars_left > 0)
+	{
+		snprintf(out->failure, sizeof out->failure,
+		         "Files moved, but %u original sidecar(s) could not be removed: %.*s", copied.sidecars_left,
+		         (int)copied.retained_sidecar.len, (const char*)copied.retained_sidecar.p);
+	}
 	(void)one_line_str(df_cs(status_ctx.stopped), dd_slice_of(out->stopped, sizeof out->stopped));
 	(void)df_array_copy(&out->created, &copied.created);
 	(void)df_array_copy(&out->moved, &copied.moved);

@@ -1762,17 +1762,14 @@ static void should_send_a_crash_report_once_and_remove_it(dd_test* t)
 	const dd_string report_path = planted_crash_report_path(dd_slice_of(storage->rep_buf, sizeof storage->rep_buf));
 	write_planted_crash_report(t, report_path, app_ver, true, test_jpg, small_jpg);
 
-	dd_arena scratch;
-	dd_arena_init_growable(&scratch, t->alloc, 4096);
-	const dd_block* blk = NULL;
-	dd_pack pack = {{NULL, 0}, t->alloc, 0, 0, false};
-	if (!DD_EXPECT_OK(t, sys_crash_read(report_path, &scratch, &pack, &blk, NULL)))
+	if (!DD_EXPECT_OK(t, df_read_crash_reports(sys_path_folder(report_path), &storage->reports)) ||
+	    !DD_EXPECT(t, storage->reports.len == 1))
 	{
-		dd_arena_free(&scratch);
+		web_crash_reports_free(&storage->reports);
 		dd_free(t->alloc, storage, sizeof *storage);
 		return;
 	}
-	const sys_crash_report* report = sys_crash_report_of(blk);
+	const sys_crash_report* report = storage->reports.p[0];
 	const int64_t report_time = report->time;
 
 	crash_server_state server;
@@ -1784,10 +1781,6 @@ static void should_send_a_crash_report_once_and_remove_it(dd_test* t)
 
 	df_crash_files_db_init(&storage->files, db_path, release_tag, false);
 
-	memset(&storage->reports, 0, sizeof storage->reports);
-	storage->reports.alloc = t->alloc;
-	storage->reports.p[0] = report;
-	storage->reports.len = 1;
 	const web_crash_policy policy = {true, true, true};
 
 	df_collect_crash_reports(&storage->files, &storage->reports, &policy, &storage->append_scratch);
@@ -1803,8 +1796,7 @@ static void should_send_a_crash_report_once_and_remove_it(dd_test* t)
 	df_expect_text_ieq(t, df_cs("crash.zip"), df_cs(server.file_name), "as the zip a crash is", __FILE__, __LINE__);
 	df_expect_text_ieq(t, app_ver, df_cs(server.version), "naming the release that crashed", __FILE__, __LINE__);
 	df_expect_text_ieq(t, df_cs("1316"), df_cs(server.build), "and its build", __FILE__, __LINE__);
-	df_expect_bool_eq(t, false, path_exists(report_path), "and the report is gone once it is sent", __FILE__,
-	                  __LINE__);
+	df_expect_bool_eq(t, false, path_exists(report_path), "and the report is gone once it is sent", __FILE__, __LINE__);
 
 	df_expect_size_eq(t, 0, df_send_collected_crash_reports(), "a second start of the flow sends nothing", __FILE__,
 	                  __LINE__);
@@ -1814,7 +1806,7 @@ static void should_send_a_crash_report_once_and_remove_it(dd_test* t)
 	                      str_contains(df_cs(server.message), df_cs("Id: 0badf00d")),
 	                  "the message carries what the run said of itself", __FILE__, __LINE__);
 
-	// The log of the crashed run is not there to send once this run has rotated it away, and nothing stands in for it.
+	// Automatic reports keep the log local.
 	df_expect_size_eq(t, 1, server.items.count, "the zip holds the report alone", __FILE__, __LINE__);
 	const txt_date td = {(uint64_t)report_time * TXT_DATE_INTERVALS_PER_SECOND + TXT_DATE_OFFSET_1970};
 	const txt_day d = txt_date_to_day(td);
@@ -1828,11 +1820,26 @@ static void should_send_a_crash_report_once_and_remove_it(dd_test* t)
 		                   "named for Diffractor's release, build and the time that crashed", __FILE__, __LINE__);
 	}
 
+	write_planted_crash_report(t, report_path, app_ver, true, test_jpg, small_jpg);
+	server.status = 503;
+	DD_EXPECT_OK(t, df_read_crash_reports(sys_path_folder(report_path), &storage->reports));
+	df_collect_crash_reports(&storage->files, &storage->reports, &policy, &storage->append_scratch);
+	DD_EXPECT(t, df_send_collected_crash_reports() == 0 && server.posts == 2 && path_exists(report_path));
+	server.status = 200;
+	DD_EXPECT_OK(t, df_read_crash_reports(sys_path_folder(report_path), &storage->reports));
+	df_collect_crash_reports(&storage->files, &storage->reports, &policy, &storage->append_scratch);
+	DD_EXPECT(t, df_send_collected_crash_reports() == 1 && server.posts == 3 && !path_exists(report_path));
+
+	write_planted_crash_report(t, report_path, app_ver, true, test_jpg, small_jpg);
+	const web_crash_policy disabled = {.run_may_report = true, .user_allows = false, .online = true};
+	DD_EXPECT_OK(t, df_read_crash_reports(sys_path_folder(report_path), &storage->reports));
+	df_collect_crash_reports(&storage->files, &storage->reports, &disabled, &storage->append_scratch);
+	DD_EXPECT(t, df_send_collected_crash_reports() == 0 && server.posts == 3 && !path_exists(report_path));
+
 	df_crash_report_set_transport_for_test(NULL, NULL);
 	df_crash_files_db_free(&storage->files);
 	df_array_free(&server.items);
 	dd_arena_free(&server.arena);
-	dd_arena_free(&scratch);
 	dd_free(t->alloc, storage, sizeof *storage);
 }
 
@@ -4918,23 +4925,23 @@ static void should_stop_at_the_first_and_last_item_when_asked(dd_test* t)
 	{
 		df_view_state_select_item(s, last->key, false, false, false);
 		st->stop_at_ends = false;
-		df_expect_bool_eq(t, true, df_view_state_next_item(s, true, false) == first,
+		df_expect_bool_eq(t, true, df_view_state_next_item(s, true) == first,
 		                  "left alone, a step on from the last item wraps", __FILE__, __LINE__);
 		df_expect_bool_eq(t, true, df_view_state_next_group_item(s, true) == first,
 		                  "as Page Down from the last group does", __FILE__, __LINE__);
 
 		st->stop_at_ends = true;
-		df_expect_bool_eq(t, true, df_view_state_next_item(s, true, false) == NULL,
+		df_expect_bool_eq(t, true, df_view_state_next_item(s, true) == NULL,
 		                  "with the option, nothing follows the last item", __FILE__, __LINE__);
 		df_view_state_select_next(s, true, false, false);
 		df_expect_u64_eq(t, last->key, s->focus_key, "so a step from it stays on it", __FILE__, __LINE__);
-		df_expect_bool_eq(t, true, df_view_state_next_item(s, false, false) != NULL,
+		df_expect_bool_eq(t, true, df_view_state_next_item(s, false) != NULL,
 		                  "while a step back still moves", __FILE__, __LINE__);
 		df_expect_bool_eq(t, true, df_view_state_next_group_item(s, true) == last,
 		                  "and Page Down from the last group stays at the end", __FILE__, __LINE__);
 
 		df_view_state_select_item(s, first->key, false, false, false);
-		df_expect_bool_eq(t, true, df_view_state_next_item(s, false, false) == NULL,
+		df_expect_bool_eq(t, true, df_view_state_next_item(s, false) == NULL,
 		                  "nothing comes before the first item", __FILE__, __LINE__);
 		df_view_state_select_next(s, false, false, false);
 		df_expect_u64_eq(t, first->key, s->focus_key, "so a step back from it stays on it", __FILE__, __LINE__);
@@ -4942,7 +4949,7 @@ static void should_stop_at_the_first_and_last_item_when_asked(dd_test* t)
 		                  "as Page Up from the first group does", __FILE__, __LINE__);
 
 		st->stop_at_ends = false;
-		df_expect_bool_eq(t, true, df_view_state_next_item(s, false, false) == last,
+		df_expect_bool_eq(t, true, df_view_state_next_item(s, false) == last,
 		                  "left alone, a step back from the first item wraps", __FILE__, __LINE__);
 	}
 
@@ -5054,14 +5061,14 @@ static void should_leave_the_selection_alone_over_empty_space(dd_test* t)
 	df_item_set_init(&two);
 	(void)df_item_set_add(&two, first);
 	(void)df_item_set_add(&two, second);
-	df_view_state_select_items(s, &two, false);
+	df_view_state_select_items(s, &two, DF_SELECT_REPLACE);
 	df_item_set_free(&two);
 	df_view_state_update_selection(s);
 	df_expect_size_eq(t, 2, df_item_set_count(&s->selected), "two items selected to start", __FILE__, __LINE__);
 
 	df_item_set empty;
 	df_item_set_init(&empty);
-	df_view_state_select_items(s, &empty, false);
+	df_view_state_select_items(s, &empty, DF_SELECT_REPLACE);
 	df_item_set_free(&empty);
 	df_view_state_update_selection(s);
 	df_expect_size_eq(t, 2, df_item_set_count(&s->selected), "an empty rectangle leaves the selection alone", __FILE__,
@@ -5070,7 +5077,7 @@ static void should_leave_the_selection_alone_over_empty_space(dd_test* t)
 	df_item_set one;
 	df_item_set_init(&one);
 	(void)df_item_set_add(&one, first);
-	df_view_state_select_items(s, &one, false);
+	df_view_state_select_items(s, &one, DF_SELECT_REPLACE);
 	df_item_set_free(&one);
 	df_view_state_update_selection(s);
 	df_expect_size_eq(t, 1, df_item_set_count(&s->selected), "a rectangle over an item replaces the selection",
@@ -5301,11 +5308,12 @@ static void should_start_each_rename_from_columns_that_fit(dd_test* t)
 	}
 	df_test_fixture_browse(fx, df_string_empty());
 	ui_table_state* table = df_view_rename_table_for_test();
-	table->widths[0] = 120.0f;
-	df_expect_bool_eq(t, true, table->widths[0] > 0.0f, "a dragged column is user sized", __FILE__, __LINE__);
+	float* width = &ui_table_column_of(table, (uint32_t)offsetof(df_list_row, col))->width;
+	*width = 120.0f;
+	df_expect_bool_eq(t, true, *width > 0.0f, "a dragged column is user sized", __FILE__, __LINE__);
 	df_view_rename_ops.deactivate(&fx->state);
 	df_view_rename_ops.activate(&fx->state, (ld_size){400, 300});
-	df_expect_bool_eq(t, false, table->widths[0] > 0.0f, "the next use starts from columns that fit", __FILE__,
+	df_expect_bool_eq(t, false, *width > 0.0f, "the next use starts from columns that fit", __FILE__,
 	                  __LINE__);
 	df_view_rename_ops.deactivate(&fx->state);
 	df_test_fixture_destroy(fx);

@@ -1386,9 +1386,11 @@ static void should_commit_linux_ini_file_settings_after_durable_save(dd_test* t)
 
 	for (size_t i = 0; i < sizeof failures / sizeof failures[0]; ++i)
 	{
+		// A failed save stays pending, so change the value to exercise each write failure.
+		const dd_string pending = i % 2 == 0 ? df_cs("updated") : df_cs("another");
 		sys_test_set_atomic_file_failure(failures[i]);
 		df_expect_bool_eq(
-			t, false, sys_settings_set_text(settings, df_cs("test_section"), df_cs("string_value"), df_cs("updated")),
+			t, false, sys_settings_set_text(settings, df_cs("test_section"), df_cs("string_value"), pending),
 			"failed write reports false", __FILE__, __LINE__);
 		sys_test_set_atomic_file_failure(SYS_ATOMIC_TEST_NONE);
 
@@ -1398,8 +1400,8 @@ static void should_commit_linux_ini_file_settings_after_durable_save(dd_test* t)
 			t, true,
 			sys_settings_get_text(settings, df_cs("test_section"), df_cs("string_value"),
 		                          dd_slice_of(val_buf, sizeof val_buf), &same_instance, NULL) == DD_OK,
-			"same instance still has committed value", __FILE__, __LINE__);
-		df_expect_text_ieq(t, df_cs("original"), same_instance, "failed write does not publish uncommitted value",
+			"same instance reads the pending value", __FILE__, __LINE__);
+		df_expect_text_ieq(t, pending, same_instance, "failed write keeps the change in memory",
 		                   __FILE__, __LINE__);
 		df_expect_bool_eq(t, false, path_exists_now(stage_path), "failed write removes stage", __FILE__, __LINE__);
 
@@ -1420,8 +1422,8 @@ static void should_commit_linux_ini_file_settings_after_durable_save(dd_test* t)
 		df_expect_bool_eq(t, true, path_exists_now(settings_path), "settings file remains present", __FILE__, __LINE__);
 	}
 
-	df_expect_bool_eq(t, true, sys_settings_set_text(settings, df_cs("test_section"), df_cs("string_value"), df_cs("updated")),
-	                  "write succeeds after failures", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, sys_settings_set_text(settings, df_cs("test_section"), df_cs("other_key"), df_cs("next")),
+	                  "the next write saves pending changes too", __FILE__, __LINE__);
 
 	uint8_t* re_block = (uint8_t*)dd_alloc(df_alloc(), sz);
 	sys_settings* reopened = NULL;

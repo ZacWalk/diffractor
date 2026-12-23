@@ -182,6 +182,9 @@ df_view_type df_frame_active_view(void);
    UI thread. */
 uint32_t df_frame_common_event(ui_view* view, const ui_event* e, ui_reply* reply);
 
+/* Task views use a root split or a separately docked tools panel, with a canvas for the large heading glyph. */
+bool df_frame_task_event(ui_view* view, const ui_event* e, df_view_type type);
+
 /* ---- Additional frame & application helpers ------------------------------------------------------------------ */
 
 bool df_is_app_installed(void);
@@ -285,6 +288,8 @@ typedef struct df_escape_routing_result
 	bool modal_cancelled;
 	bool bar_yielded_focus;
 	bool task_closed;
+	bool other_tasks_closed;
+	bool rename_field_closed;
 	bool strip_yielded_focus;
 	bool items_left_alone;
 	bool zoom_ended_first;

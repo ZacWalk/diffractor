@@ -206,7 +206,12 @@ uint32_t df_map_view_pointer(df_map_view* self, ui_canvas_state* canvas, const u
 			{
 				canvas->cursor = UI_CURSOR_GRAB;
 			}
-			(void)df_map_engine_pan_end(&self->engine, self->start_loc, self->last_loc, bounds, textures);
+			const df_gps center = df_map_engine_pan_end(&self->engine, self->start_loc, self->last_loc, bounds,
+			                                            textures);
+			if (self->callbacks.on_map_panned != NULL)
+			{
+				self->callbacks.on_map_panned(self->callbacks.ctx, center);
+			}
 		}
 		return UI_DONE;
 

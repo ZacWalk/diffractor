@@ -2270,6 +2270,17 @@ static int32_t compare_size(void* ctx, const void* a, const void* b)
 	return x < y ? -1 : (x > y ? 1 : 0);
 }
 
+static void project_init(df_movie_project* self, const dd_allocator* alloc)
+{
+	memset(self, 0, sizeof *self);
+	self->alloc = alloc;
+	dd_arena_init_growable(&self->text_arena, alloc, 64 * 1024);
+	df_array_init(&self->clips, sizeof(df_movie_clip));
+	df_array_init(&self->undo, sizeof(df_movie_undo_entry));
+	df_array_init(&self->selected, sizeof(size_t));
+	mark_clean(self);
+}
+
 dd_status df_movie_project_create(df_movie_project** out)
 {
 	LD_CHECK(out != NULL);
@@ -2279,24 +2290,13 @@ dd_status df_movie_project_create(df_movie_project** out)
 	{
 		return DD_NO_MEMORY;
 	}
-	memset(self, 0, sizeof *self);
-	self->alloc = alloc;
-	dd_arena_init_growable(&self->text_arena, alloc, 64 * 1024);
-	df_array_init(&self->clips, sizeof(df_movie_clip));
-	df_array_init(&self->undo, sizeof(df_movie_undo_entry));
-	df_array_init(&self->selected, sizeof(size_t));
-	self->has_clean_depth = true;
-	self->clean_depth = 0;
+	project_init(self, alloc);
 	*out = self;
 	return DD_OK;
 }
 
-void df_movie_project_destroy(df_movie_project* self)
+static void project_clear_storage(df_movie_project* self)
 {
-	if (self == NULL)
-	{
-		return;
-	}
 	for (size_t i = 0; i < self->undo.count; ++i)
 	{
 		undo_entry_free((df_movie_undo_entry*)df_array_at(&self->undo, i));
@@ -2305,6 +2305,15 @@ void df_movie_project_destroy(df_movie_project* self)
 	df_array_free(&self->clips);
 	df_array_free(&self->selected);
 	dd_arena_free(&self->text_arena);
+}
+
+void df_movie_project_destroy(df_movie_project* self)
+{
+	if (self == NULL)
+	{
+		return;
+	}
+	project_clear_storage(self);
 	const dd_allocator* alloc = self->alloc;
 	alloc->free(alloc->ctx, self, sizeof(df_movie_project));
 }
@@ -2547,26 +2556,7 @@ dd_status df_movie_project_append(df_movie_project* self, const df_movie_clip* c
 dd_status df_movie_project_insert(df_movie_project* self, size_t at, const df_movie_clip* clip)
 {
 	LD_CHECK(self != NULL && clip != NULL);
-	df_movie_clip copy = *clip;
-	dd_status st = internalize_clip(self, &copy);
-	if (st != DD_OK)
-	{
-		return st;
-	}
-	st = push_undo(self);
-	if (st != DD_OK)
-	{
-		return st;
-	}
-	const size_t index = df_min_size(at, self->clips.count);
-	df_movie_clip* slot = (df_movie_clip*)df_array_insert(&self->clips, index);
-	if (slot == NULL)
-	{
-		return DD_NO_MEMORY;
-	}
-	*slot = copy;
-	select_only(self, index);
-	return DD_OK;
+	return df_movie_project_insert_many(self, at, (df_movie_clip_view){clip, 1});
 }
 
 dd_status df_movie_project_insert_many(df_movie_project* self, size_t at, df_movie_clip_view clips)
@@ -2577,28 +2567,45 @@ dd_status df_movie_project_insert_many(df_movie_project* self, size_t at, df_mov
 		return DD_OK;
 	}
 
-	const dd_status st = push_undo(self);
+	size_t total = 0;
+	if (!dd_add_size(self->clips.count, clips.len, &total))
+	{
+		return DD_TOO_LARGE;
+	}
+
+	// Prepare the whole batch before recording an edit. The input may point into the current timeline.
+	df_array batch;
+	df_array_init(&batch, sizeof(df_movie_clip));
+	dd_status st = df_array_reserve(&batch, clips.len);
+	for (size_t i = 0; st == DD_OK && i < clips.len; ++i)
+	{
+		df_movie_clip* copy = (df_movie_clip*)df_array_push(&batch);
+		*copy = clips.p[i];
+		st = internalize_clip(self, copy);
+	}
+	if (st == DD_OK)
+	{
+		st = df_array_reserve(&self->clips, total);
+	}
+	if (st == DD_OK)
+	{
+		st = df_array_reserve(&self->selected, 1);
+	}
+	if (st == DD_OK)
+	{
+		st = push_undo(self);
+	}
 	if (st != DD_OK)
 	{
+		df_array_free(&batch);
 		return st;
 	}
-
 	const size_t index = df_min_size(at, self->clips.count);
-	for (size_t i = 0; i < clips.len; ++i)
-	{
-		df_movie_clip copy = clips.p[i];
-		if (internalize_clip(self, &copy) != DD_OK)
-		{
-			return DD_NO_MEMORY;
-		}
-		df_movie_clip* slot = (df_movie_clip*)df_array_insert(&self->clips, index + i);
-		if (slot == NULL)
-		{
-			return DD_NO_MEMORY;
-		}
-		*slot = copy;
-	}
-
+	df_movie_clip* dest = (df_movie_clip*)self->clips.p + index;
+	memmove(dest + batch.count, dest, (self->clips.count - index) * sizeof *dest);
+	memcpy(dest, batch.p, batch.count * sizeof *dest);
+	self->clips.count = total;
+	df_array_free(&batch);
 	select_only(self, index);
 	return DD_OK;
 }
@@ -2986,36 +2993,31 @@ void df_movie_project_end_edit_group(df_movie_project* self)
 dd_status df_movie_project_reset(df_movie_project* self, df_movie_clip_view clips, dd_string path, df_movie_kind kind)
 {
 	LD_CHECK(self != NULL);
-	for (size_t i = 0; i < self->undo.count; ++i)
+	df_movie_project next;
+	project_init(&next, self->alloc);
+	dd_status st = df_array_reserve(&next.clips, clips.len);
+	if (st == DD_OK && clips.len > 0)
 	{
-		undo_entry_free((df_movie_undo_entry*)df_array_at(&self->undo, i));
+		st = df_array_reserve(&next.selected, 1);
 	}
-	df_array_clear(&self->undo);
-	df_array_clear(&self->clips);
-	dd_arena_free(&self->text_arena);
-	dd_arena_init_growable(&self->text_arena, self->alloc, 64 * 1024);
-
-	for (size_t i = 0; i < clips.len; ++i)
+	for (size_t i = 0; st == DD_OK && i < clips.len; ++i)
 	{
-		df_movie_clip copy = clips.p[i];
-		if (internalize_clip(self, &copy) != DD_OK)
-		{
-			return DD_NO_MEMORY;
-		}
-		df_movie_clip* slot = (df_movie_clip*)df_array_push(&self->clips);
-		if (slot == NULL)
-		{
-			return DD_NO_MEMORY;
-		}
-		*slot = copy;
+		df_movie_clip* slot = (df_movie_clip*)df_array_push(&next.clips);
+		*slot = clips.p[i];
+		st = internalize_clip(&next, slot);
 	}
-
-	self->path = df_intern(path);
-	self->kind = kind;
-	mark_clean(self);
-	++self->revision;
-	++self->edit_revision;
-	select_only(self, 0);
+	if (st != DD_OK)
+	{
+		project_clear_storage(&next);
+		return st;
+	}
+	next.path = df_intern(path);
+	next.kind = kind;
+	next.revision = self->revision + 1;
+	next.edit_revision = self->edit_revision + 1;
+	select_only(&next, 0);
+	project_clear_storage(self);
+	*self = next;
 	return DD_OK;
 }
 

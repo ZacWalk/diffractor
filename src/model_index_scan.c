@@ -216,6 +216,7 @@ typedef struct df_apply_scan_ctx
 	df_file_type_ref mt;
 	uint32_t sr_crc32c;
 	int64_t now;
+	int64_t expected_modified;
 	bool clear_existing_hashes;
 	int64_t modified_out;
 	bool in_collection;
@@ -224,6 +225,10 @@ typedef struct df_apply_scan_ctx
 static bool apply_scan_success_cb(void* ctx, df_index_folder* clone, df_index_file* file)
 {
 	df_apply_scan_ctx* ac = (df_apply_scan_ctx*)ctx;
+	if (file->file_modified != ac->expected_modified)
+	{
+		return false;
+	}
 	const uint32_t existing_crc = file->crc32c;
 
 	if (ac->clear_existing_hashes)
@@ -272,19 +277,13 @@ static bool apply_scan_success_cb(void* ctx, df_index_folder* clone, df_index_fi
 	return true;
 }
 
-typedef struct df_apply_scan_fail_ctx
+static bool scan_version_current(df_index_state* self, dd_string path, int64_t version)
 {
-	int64_t modified;
-	bool found;
-} df_apply_scan_fail_ctx;
-
-static bool apply_scan_fail_cb(void* ctx, df_index_folder* clone, df_index_file* file)
-{
-	(void)clone;
-	df_apply_scan_fail_ctx* fc = (df_apply_scan_fail_ctx*)ctx;
-	fc->modified = file->file_modified;
-	fc->found = true;
-	return false;
+	const df_index_folder* current = df_index_items_find(&self->items, sys_path_folder(path));
+	const df_index_file* file = current != NULL ? df_index_folder_find_file(current, sys_path_file_name(path)) : NULL;
+	const bool matches = file != NULL && file->file_modified == version;
+	df_index_folder_release(current);
+	return matches;
 }
 
 void df_index_state_apply_scan_result(df_index_state* self, const df_index_folder* folder, dd_string file_path,
@@ -300,7 +299,8 @@ void df_index_state_apply_scan_result(df_index_state* self, const df_index_folde
 		return;
 	}
 
-	if (sr->success)
+	const bool have_pixels = sr->thumbnail_surface != NULL || df_encoded_image_is_valid(sr->thumbnail_image);
+	if (sr->success || (load_thumb && (have_pixels || df_encoded_image_is_valid(sr->cover_art))))
 	{
 		sys_atomic_add_u32(&self->scanning_items, 1);
 
@@ -309,11 +309,12 @@ void df_index_state_apply_scan_result(df_index_state* self, const df_index_folde
 
 		const df_file_type_ref mt = df_files_file_type_from_name(file_path);
 		df_item_metadata metadata = df_item_metadata_empty();
-		df_file_scan_result_to_props(sr, &metadata);
-		const bool thumbnail_was_loaded = sr->thumbnail_surface != NULL ||
-		                                  df_encoded_image_is_valid(sr->thumbnail_image);
+		if (sr->success)
+		{
+			df_file_scan_result_to_props(sr, &metadata);
+		}
 
-		if (df_file_type_has_trait(mt, DF_FILE_TRAIT_VIDEO_METADATA))
+		if (sr->success && df_file_type_has_trait(mt, DF_FILE_TRAIT_VIDEO_METADATA))
 		{
 			const dd_string file_folder = sys_path_folder(file_path);
 			df_derive_name_values(&metadata, df_index_path_stem(sys_path_file_name(file_path)),
@@ -323,9 +324,6 @@ void df_index_state_apply_scan_result(df_index_state* self, const df_index_folde
 
 		df_item_db_write write;
 		df_item_db_write_init(&write, df_intern(file_path));
-		write.has_metadata_scanned = true;
-		write.metadata_scanned = now;
-		write.clear_hashes = clear_existing_hashes;
 
 		const df_encoded_image* cover_art = NULL;
 		const df_encoded_image* thumbnail_image = NULL;
@@ -394,7 +392,7 @@ void df_index_state_apply_scan_result(df_index_state* self, const df_index_folde
 				const ld_size max_extent = df_setting()->thumbnail_max_dimension;
 				const ld_size thumb_extent = thumbnail_image->dimensions;
 
-				if (max_extent.width < thumb_extent.width || max_extent.height < thumb_extent.height ||
+				if (!sr->success || max_extent.width < thumb_extent.width || max_extent.height < thumb_extent.height ||
 				    thumbnail_image->len >= DF_THUMBNAIL_MAX_BYTES)
 				{
 					df_image* surf = df_files_image_to_surface(&ff, thumbnail_image, max_extent,
@@ -422,28 +420,18 @@ void df_index_state_apply_scan_result(df_index_state* self, const df_index_folde
 					thumbnail_surface = NULL;
 				}
 			}
-			else if (publish_to_item)
-			{
-				df_index_state_publish_thumbnail_failure(self, item_key, file_path, thumbnail_generation);
-			}
-		}
-		else if (load_thumb)
-		{
-			if (publish_to_item)
-			{
-				df_index_state_publish_thumbnail_failure(self, item_key, file_path, thumbnail_generation);
-			}
 		}
 
 		df_files_free(&ff);
 
-		if (sr->crc32c != 0)
+		if (sr->success && sr->crc32c != 0)
 		{
 			write.has_crc32c = true;
 			write.crc32c = sr->crc32c;
 		}
 
-		if (load_thumb && thumbnail_was_loaded)
+		const bool thumbnail_was_loaded = df_encoded_image_is_valid(write.thumb);
+		if (thumbnail_was_loaded)
 		{
 			write.has_thumb_scanned = true;
 			write.thumb_scanned = thumbnail_version;
@@ -455,11 +443,14 @@ void df_index_state_apply_scan_result(df_index_state* self, const df_index_folde
 		ac.mt = mt;
 		ac.sr_crc32c = sr->crc32c;
 		ac.now = now;
+		ac.expected_modified = thumbnail_version;
 		ac.clear_existing_hashes = clear_existing_hashes;
 		ac.modified_out = 0;
 		ac.in_collection = false;
 
-		const bool published = df_index_items_update_file(&self->items, file_path, apply_scan_success_cb, &ac, true);
+		const bool published = sr->success ? df_index_items_update_file(&self->items, file_path, apply_scan_success_cb,
+		                                                                &ac, true)
+		                                   : scan_version_current(self, file_path, thumbnail_version);
 		sys_atomic_add_u32(&self->scanning_items, UINT32_MAX);
 
 		if (!published)
@@ -471,10 +462,16 @@ void df_index_state_apply_scan_result(df_index_state* self, const df_index_folde
 			return;
 		}
 
-		write.has_modified = true;
-		write.modified = ac.modified_out;
-		write.has_md = true;
-		write.md = ac.metadata;
+		if (sr->success)
+		{
+			write.has_metadata_scanned = true;
+			write.metadata_scanned = now;
+			write.clear_hashes = clear_existing_hashes;
+			write.has_modified = true;
+			write.modified = ac.modified_out;
+			write.has_md = true;
+			write.md = ac.metadata;
+		}
 
 		if (publish_to_item)
 		{
@@ -497,41 +494,34 @@ void df_index_state_apply_scan_result(df_index_state* self, const df_index_folde
 				                                 thumbnail_needed || publish_item_update_immediately,
 				                                 adoptable ? thumbnail_surface : NULL);
 			}
+			else if (load_thumb && !thumbnail_was_loaded)
+			{
+				df_index_state_publish_thumbnail_failure(self, item_key, file_path, thumbnail_generation);
+			}
 		}
 
 		df_encoded_image_release(cover_art);
 		df_encoded_image_release(thumbnail_image);
 		df_image_release(thumbnail_surface);
 
-		enqueue_or_batch_write(self, writes, &write);
+		if (sr->success || thumbnail_was_loaded || write.cover_art != NULL)
+		{
+			enqueue_or_batch_write(self, writes, &write);
+		}
+		else
+		{
+			df_item_db_write_free(&write);
+		}
 
 		if (invalidate_summary && ac.in_collection)
 		{
 			df_index_state_invalidate_view(self, DF_VIEW_INVALID_INDEX_SUMMARY);
 		}
 	}
-	else
+	else if (load_thumb && publish_to_item)
 	{
-		df_apply_scan_fail_ctx fc;
-		fc.modified = 0;
-		fc.found = false;
-		(void)df_index_items_update_file(&self->items, file_path, apply_scan_fail_cb, &fc, false);
-		if (!fc.found)
-		{
-			return;
-		}
-
-		df_item_db_write write;
-		df_item_db_write_init(&write, df_intern(file_path));
-		/* Stamped with the file's own modified time, not with now. Nothing was read, so a stamp in the present would
-		   record this version as examined at a moment it never was. */
-		write.has_metadata_scanned = true;
-		write.metadata_scanned = fc.modified;
-		write.has_modified = true;
-		write.modified = fc.modified;
-		enqueue_or_batch_write(self, writes, &write);
-
-		if (load_thumb && publish_to_item)
+		/* A failed read must not advance last_scanned: the cached properties still belong to the previous version. */
+		if (scan_version_current(self, file_path, thumbnail_version))
 		{
 			df_index_state_publish_thumbnail_failure(self, item_key, file_path, thumbnail_generation);
 		}
@@ -971,20 +961,21 @@ static void sid_ui_task(dd_view_u8 payload)
 	{
 		return;
 	}
-	const df_sid_ui_payload* p = (const df_sid_ui_payload*)payload.p;
-	df_item* item = find_live_item(p->item_key);
-	if (item == NULL || !item_matches_path(item, p->id))
+	df_sid_ui_payload p;
+	memcpy(&p, payload.p, sizeof p);
+	df_item* item = find_live_item(p.item_key);
+	if (item == NULL || !item_matches_path(item, p.id))
 	{
 		return;
 	}
 
 	df_index_file current_info;
-	if (df_index_state_find_item(p->self, p->id, &current_info) &&
-	    dd_string_eq(current_info.name, sys_path_file_name(p->id)) && item->folder != NULL &&
+	if (df_index_state_find_item(p.self, p.id, &current_info) &&
+	    dd_string_eq(current_info.name, sys_path_file_name(p.id)) && item->folder != NULL &&
 	    df_item_update(item, item->folder, &current_info))
 	{
-		df_index_state_invalidate_view(p->self, DF_VIEW_INVALID_GROUP_LAYOUT | DF_VIEW_INVALID_VIEW_LAYOUT |
-		                                            DF_VIEW_INVALID_VIEW_REDRAW);
+		df_index_state_invalidate_view(p.self, DF_VIEW_INVALID_GROUP_LAYOUT | DF_VIEW_INVALID_VIEW_LAYOUT |
+		                                           DF_VIEW_INVALID_VIEW_REDRAW);
 	}
 }
 
@@ -1024,7 +1015,7 @@ typedef struct df_save_crc_payload
 
 static bool save_crc_cb(void* ctx, df_index_folder* clone, df_index_file* file)
 {
-	const df_save_crc_payload* p = *(const df_save_crc_payload* const*)ctx;
+	const df_save_crc_payload* p = (const df_save_crc_payload*)ctx;
 	if (!df_index_file_revision_eq(df_index_file_revision_of(file), p->revision))
 	{
 		return false;
@@ -1041,17 +1032,18 @@ static void save_crc_task(dd_view_u8 payload)
 	{
 		return;
 	}
-	const df_save_crc_payload* p = (const df_save_crc_payload*)payload.p;
-	if (!df_index_items_update_file(&p->self->items, p->id, save_crc_cb, &p, false))
+	df_save_crc_payload p;
+	memcpy(&p, payload.p, sizeof p);
+	if (!df_index_items_update_file(&p.self->items, p.id, save_crc_cb, &p, false))
 	{
 		return;
 	}
 
 	df_item_db_write write;
-	df_item_db_write_init(&write, p->id);
+	df_item_db_write_init(&write, p.id);
 	write.has_crc32c = true;
-	write.crc32c = p->crc;
-	df_index_state_enqueue_db_write(p->self, &write);
+	write.crc32c = p.crc;
+	df_index_state_enqueue_db_write(p.self, &write);
 }
 
 void df_index_state_save_crc(df_index_state* self, dd_string id, df_index_file_revision revision, uint32_t crc)
@@ -2783,8 +2775,9 @@ static void pump_visible_thumbnails_task(dd_view_u8 payload)
 	{
 		return;
 	}
-	const df_index_ptr_payload* p = (const df_index_ptr_payload*)payload.p;
-	pump_visible_thumbnails(p->self);
+	df_index_ptr_payload p;
+	memcpy(&p, payload.p, sizeof p);
+	pump_visible_thumbnails(p.self);
 }
 
 /* The caller has set pump_queued; a refused post clears it, so the next plan or finished decode posts again. */
@@ -2895,6 +2888,7 @@ typedef struct df_load_visible_db_msg
 {
 	df_index_state* self;
 	df_array requests; /* df_thumbnail_request */
+	df_ui_parcel parcel;
 } df_load_visible_db_msg;
 
 static void load_visible_db_msg_free(df_load_visible_db_msg* msg)
@@ -2959,6 +2953,11 @@ static void load_visible_ui_task(void* block)
 	load_visible_db_msg_free(msg);
 }
 
+static void load_visible_parcel_ui(df_ui_parcel* parcel)
+{
+	load_visible_ui_task((df_load_visible_db_msg*)((uint8_t*)parcel - offsetof(df_load_visible_db_msg, parcel)));
+}
+
 static void load_visible_db_task(void* block)
 {
 	df_load_visible_db_msg* msg = (df_load_visible_db_msg*)block;
@@ -2968,8 +2967,7 @@ static void load_visible_db_task(void* block)
 		df_database_load_thumbnails(db, msg->self, &msg->requests);
 	}
 
-	/* Refused - closing, or out of memory - the requests are released. */
-	(void)df_ui_post_owned(load_visible_ui_task, msg, load_visible_db_msg_release);
+	df_ui_post_parcel(&msg->parcel, load_visible_parcel_ui);
 }
 
 /* Takes requests. A query the database cannot take - its queue full, or no memory for the message - hands its items
@@ -3165,14 +3163,15 @@ static void complete_visible_ui_task(dd_view_u8 payload)
 	{
 		return;
 	}
-	const df_complete_visible_ui_payload* p = (const df_complete_visible_ui_payload*)payload.p;
+	df_complete_visible_ui_payload p;
+	memcpy(&p, payload.p, sizeof p);
 	df_view_state* vs = df_view_state_instance();
 	df_listing* listing = NULL;
 	bool in_test_set = false;
-	df_item* item = find_live_item_ex(p->item_key, &listing, &in_test_set);
-	if (item != NULL && item_matches_path(item, p->path))
+	df_item* item = find_live_item_ex(p.item_key, &listing, &in_test_set);
+	if (item != NULL && item_matches_path(item, p.path))
 	{
-		if (df_item_is_current_thumbnail_load(item, p->generation))
+		if (df_item_is_current_thumbnail_load(item, p.generation))
 		{
 			df_item_set_thumbnail_state(item, DF_THUMBNAIL_LOADING, false);
 		}
@@ -3181,21 +3180,21 @@ static void complete_visible_ui_task(dd_view_u8 payload)
 			df_thumbnail_perf()->scan_completions_stale++;
 		}
 
-		if (p->republish)
+		if (p.republish)
 		{
-			const df_index_folder* folder = df_index_items_find(&p->self->items, sys_path_folder(p->path));
+			const df_index_folder* folder = df_index_items_find(&p.self->items, sys_path_folder(p.path));
 			if (folder != NULL)
 			{
-				const df_index_file* file = df_index_folder_find_file(folder, sys_path_file_name(p->path));
+				const df_index_file* file = df_index_folder_find_file(folder, sys_path_file_name(p.path));
 				if (file != NULL)
 				{
 					const bool updated = rebind_live_item(item, listing, in_test_set, folder, file);
-					update_item_set_entry(&vs->selected, p->item_key, p->path, folder, file);
-					update_item_set_entry(&vs->search_items, p->item_key, p->path, folder, file);
-					update_item_set_entry(&vs->display_items, p->item_key, p->path, folder, file);
+					update_item_set_entry(&vs->selected, p.item_key, p.path, folder, file);
+					update_item_set_entry(&vs->search_items, p.item_key, p.path, folder, file);
+					update_item_set_entry(&vs->display_items, p.item_key, p.path, folder, file);
 					if (updated)
 					{
-						df_index_state_invalidate_view(p->self,
+						df_index_state_invalidate_view(p.self,
 						                               DF_VIEW_INVALID_VIEW_LAYOUT | DF_VIEW_INVALID_VIEW_REDRAW);
 					}
 				}
@@ -3204,8 +3203,8 @@ static void complete_visible_ui_task(dd_view_u8 payload)
 		}
 	}
 
-	df_index_state_invalidate_view(p->self, p->regroup ? (DF_VIEW_INVALID_VIEW_LAYOUT | DF_VIEW_INVALID_GROUP_LAYOUT)
-	                                                   : DF_VIEW_INVALID_VIEW_REDRAW);
+	df_index_state_invalidate_view(p.self, p.regroup ? (DF_VIEW_INVALID_VIEW_LAYOUT | DF_VIEW_INVALID_GROUP_LAYOUT)
+	                                                 : DF_VIEW_INVALID_VIEW_REDRAW);
 }
 
 static void complete_visible_thumbnail(df_index_state* self, const df_item_scan_request* request,
@@ -3511,6 +3510,7 @@ typedef struct df_publish_thumb_msg
 	uint64_t generation;
 	bool fade_in;
 	bool stage_surface;
+	df_ui_parcel parcel;
 } df_publish_thumb_msg;
 
 static void publish_thumb_msg_release(void* block)
@@ -3567,6 +3567,11 @@ static void publish_thumbnail_ui_task(void* block)
 	publish_thumb_msg_release(msg);
 }
 
+static void publish_thumbnail_parcel_ui(df_ui_parcel* parcel)
+{
+	publish_thumbnail_ui_task((df_publish_thumb_msg*)((uint8_t*)parcel - offsetof(df_publish_thumb_msg, parcel)));
+}
+
 void df_index_state_publish_thumbnail(const df_index_state* self, uint64_t item_key, dd_string path,
                                       const df_encoded_image* thumbnail, const df_encoded_image* cover_art,
                                       int64_t timestamp, uint64_t generation, bool fade_in, bool stage_surface,
@@ -3575,6 +3580,7 @@ void df_index_state_publish_thumbnail(const df_index_state* self, uint64_t item_
 	df_publish_thumb_msg* msg = (df_publish_thumb_msg*)dd_alloc(df_alloc(), sizeof *msg);
 	if (msg == NULL)
 	{
+		df_log(df_cs("publish thumbnail"), dd_status_name(DD_NO_MEMORY));
 		return;
 	}
 	msg->self = self;
@@ -3588,8 +3594,7 @@ void df_index_state_publish_thumbnail(const df_index_state* self, uint64_t item_
 	msg->fade_in = fade_in;
 	msg->stage_surface = stage_surface;
 
-	/* Refused, the thumbnail is released: the item is not updated here. */
-	(void)df_ui_post_owned(publish_thumbnail_ui_task, msg, publish_thumb_msg_release);
+	df_ui_post_parcel(&msg->parcel, publish_thumbnail_parcel_ui);
 }
 
 typedef struct df_publish_thumbs_msg
@@ -3597,6 +3602,7 @@ typedef struct df_publish_thumbs_msg
 	df_index_state* self;
 	df_array results; /* df_thumbnail_result */
 	bool invalidate_group_layout;
+	df_ui_parcel parcel;
 } df_publish_thumbs_msg;
 
 static void publish_thumbs_msg_release(void* block)
@@ -3661,6 +3667,11 @@ static void publish_thumbnails_ui_task(void* block)
 	publish_thumbs_msg_release(msg);
 }
 
+static void publish_thumbnails_parcel_ui(df_ui_parcel* parcel)
+{
+	publish_thumbnails_ui_task((df_publish_thumbs_msg*)((uint8_t*)parcel - offsetof(df_publish_thumbs_msg, parcel)));
+}
+
 void df_index_state_publish_thumbnails(df_index_state* self, df_array* results, bool invalidate_group_layout)
 {
 	df_publish_thumbs_msg* msg = NULL;
@@ -3683,8 +3694,7 @@ void df_index_state_publish_thumbnails(df_index_state* self, df_array* results, 
 	df_array_init(results, sizeof(df_thumbnail_result));
 	msg->invalidate_group_layout = invalidate_group_layout;
 
-	/* Refused, the results are released: the items are not updated here. */
-	(void)df_ui_post_owned(publish_thumbnails_ui_task, msg, publish_thumbs_msg_release);
+	df_ui_post_parcel(&msg->parcel, publish_thumbnails_parcel_ui);
 }
 
 typedef struct df_publish_item_update_payload
@@ -3700,29 +3710,30 @@ static void publish_item_update_ui_task(dd_view_u8 payload)
 	{
 		return;
 	}
-	const df_publish_item_update_payload* p = (const df_publish_item_update_payload*)payload.p;
+	df_publish_item_update_payload p;
+	memcpy(&p, payload.p, sizeof p);
 	df_view_state* vs = df_view_state_instance();
 	df_listing* listing = NULL;
 	bool in_test_set = false;
-	df_item* item = find_live_item_ex(p->item_key, &listing, &in_test_set);
-	if (item == NULL || !item_matches_path(item, p->path))
+	df_item* item = find_live_item_ex(p.item_key, &listing, &in_test_set);
+	if (item == NULL || !item_matches_path(item, p.path))
 	{
 		return;
 	}
 
-	const df_index_folder* folder = df_index_items_find(&p->self->items, sys_path_folder(p->path));
+	const df_index_folder* folder = df_index_items_find(&p.self->items, sys_path_folder(p.path));
 	if (folder != NULL)
 	{
-		const df_index_file* file = df_index_folder_find_file(folder, sys_path_file_name(p->path));
+		const df_index_file* file = df_index_folder_find_file(folder, sys_path_file_name(p.path));
 		if (file != NULL)
 		{
 			const bool updated = rebind_live_item(item, listing, in_test_set, folder, file);
-			update_item_set_entry(&vs->selected, p->item_key, p->path, folder, file);
-			update_item_set_entry(&vs->search_items, p->item_key, p->path, folder, file);
-			update_item_set_entry(&vs->display_items, p->item_key, p->path, folder, file);
+			update_item_set_entry(&vs->selected, p.item_key, p.path, folder, file);
+			update_item_set_entry(&vs->search_items, p.item_key, p.path, folder, file);
+			update_item_set_entry(&vs->display_items, p.item_key, p.path, folder, file);
 			if (updated)
 			{
-				df_index_state_invalidate_view(p->self, DF_VIEW_INVALID_VIEW_LAYOUT | DF_VIEW_INVALID_VIEW_REDRAW);
+				df_index_state_invalidate_view(p.self, DF_VIEW_INVALID_VIEW_LAYOUT | DF_VIEW_INVALID_VIEW_REDRAW);
 			}
 		}
 		df_index_folder_release(folder);
@@ -3748,13 +3759,14 @@ static void publish_thumb_fail_ui_task(dd_view_u8 payload)
 	{
 		return;
 	}
-	const df_publish_thumb_fail_payload* p = (const df_publish_thumb_fail_payload*)payload.p;
-	df_item* item = find_live_item(p->item_key);
-	if (item == NULL || !item_matches_path(item, p->path))
+	df_publish_thumb_fail_payload p;
+	memcpy(&p, payload.p, sizeof p);
+	df_item* item = find_live_item(p.item_key);
+	if (item == NULL || !item_matches_path(item, p.path))
 	{
 		return;
 	}
-	if (p->generation != 0 && !df_item_is_current_thumbnail_request(item, p->generation))
+	if (p.generation != 0 && !df_item_is_current_thumbnail_request(item, p.generation))
 	{
 		return;
 	}
@@ -4241,15 +4253,16 @@ static void update_predictions_task(dd_view_u8 payload)
 	{
 		return;
 	}
-	const df_gen_payload* p = (const df_gen_payload*)payload.p;
-	df_index_state* self = p->self;
+	df_gen_payload p;
+	memcpy(&p, payload.p, sizeof p);
+	df_index_state* self = p.self;
 	if (df_app_is_closing())
 	{
 		return;
 	}
 
 	sys_mutex_lock_shared(&self->predictions_lock);
-	const bool stale_before = (p->generation != self->predictions_generation);
+	const bool stale_before = (p.generation != self->predictions_generation);
 	sys_mutex_unlock_shared(&self->predictions_lock);
 	if (stale_before)
 	{
@@ -4259,10 +4272,10 @@ static void update_predictions_task(dd_view_u8 payload)
 	df_index_state_update_predictions(self);
 
 	sys_mutex_lock_exclusive(&self->predictions_lock);
-	const bool stale_after = (p->generation != self->predictions_generation);
+	const bool stale_after = (p.generation != self->predictions_generation);
 	if (!stale_after)
 	{
-		self->predictions_made = p->generation;
+		self->predictions_made = p.generation;
 	}
 	sys_mutex_unlock_exclusive(&self->predictions_lock);
 	if (stale_after)
@@ -4300,25 +4313,26 @@ static void update_summary_task(dd_view_u8 payload)
 	{
 		return;
 	}
-	const df_gen_payload* p = (const df_gen_payload*)payload.p;
-	df_index_state* self = p->self;
+	df_gen_payload p;
+	memcpy(&p, payload.p, sizeof p);
+	df_index_state* self = p.self;
 	if (df_app_is_closing())
 	{
 		return;
 	}
 
 	sys_mutex_lock_shared(&self->summary_rw);
-	const bool stale_before = (p->generation != self->summary_generation);
+	const bool stale_before = (p.generation != self->summary_generation);
 	sys_mutex_unlock_shared(&self->summary_rw);
 	if (stale_before)
 	{
 		return;
 	}
 
-	df_index_state_update_summary(self, p->generation);
+	df_index_state_update_summary(self, p.generation);
 
 	sys_mutex_lock_shared(&self->summary_rw);
-	const bool stale_after = (p->generation != self->summary_generation);
+	const bool stale_after = (p.generation != self->summary_generation);
 	sys_mutex_unlock_shared(&self->summary_rw);
 	if (stale_after)
 	{
@@ -4463,9 +4477,10 @@ static void deferred_validation_task(dd_view_u8 payload)
 	{
 		return;
 	}
-	const df_folder_path_payload* p = (const df_folder_path_payload*)payload.p;
-	df_index_state* self = p->self;
-	const dd_string folder_path = p->folder_path;
+	df_folder_path_payload p;
+	memcpy(&p, payload.p, sizeof p);
+	df_index_state* self = p.self;
+	const dd_string folder_path = p.folder_path;
 
 	bool rescan = false;
 	(void)take_deferred_validation(self, df_item_key(folder_path), &rescan);
@@ -4554,9 +4569,10 @@ static void queue_scan_folder_task(dd_view_u8 payload)
 	{
 		return;
 	}
-	const df_folder_path_payload* p = (const df_folder_path_payload*)payload.p;
-	(void)df_index_state_scan_folder_path(p->self, p->folder_path,
-	                                      df_index_state_is_in_collection(p->self, p->folder_path), sys_utc_now());
+	df_folder_path_payload p;
+	memcpy(&p, payload.p, sizeof p);
+	(void)df_index_state_scan_folder_path(p.self, p.folder_path, df_index_state_is_in_collection(p.self, p.folder_path),
+	                                      sys_utc_now());
 }
 
 void df_index_state_queue_scan_folder(df_index_state* self, dd_string path)

@@ -141,7 +141,7 @@ enum
 	DF_ITEM_SCALE_COUNT = 8,
 	DF_ITEM_SCALE_POSITION_MAX = 100,
 	DF_VIEW_SPLITTER_MAX = 10000,
-	DF_VIEW_SPLITTER_COUNT = 8,
+	DF_VIEW_SPLITTER_COUNT = 9,
 	DF_MIN_SLIDESHOW_DELAY = 1,
 	DF_MAX_SLIDESHOW_DELAY = 30,
 	DF_MIN_SEEK_STEP = 1,
@@ -487,9 +487,7 @@ void df_settings_set_item_scale_position(df_settings* self, int32_t position);
    for the cycle the toggle button makes. */
 void df_settings_step_item_scale(df_settings* self, int32_t direction, bool wrap);
 
-/* Width of a tool view's controls panel, as a share of the resizable width in
-   DF_VIEW_SPLITTER_MAX units. Each view keeps its own position; zero means never dragged, so
-   the view still gets its default proportion. */
+/* Width of a task's controls panel in dips. Zero selects the view's default. */
 int32_t df_settings_view_splitter(const df_settings* self, df_view_type view);
 bool df_settings_set_view_splitter(df_settings* self, df_view_type view, int32_t pos);
 

@@ -6866,7 +6866,8 @@ static void should_keep_metadata_through_a_lossless_edit(dd_test* t, dd_string n
 	const uint32_t gen = df_cancel_begin(&cancel);
 	(void)df_cancel_begin(&cancel); // now cancelled relative to gen
 	fixture_scratch->refused = df_files_update_av(&fixture_scratch->ff, path, path, edits, &fixture_scratch->carried,
-	                                              true, df_string_empty(), df_string_empty(), NULL, &cancel, gen);
+	                                              true, df_string_empty(), df_string_empty(), NULL,
+	                                              &(df_file_update_publish){.cancel = &cancel, .cancel_gen = gen});
 	df_expect_bool_eq(t, true, fixture_scratch->refused.op.code == DF_FILE_OP_CANCELLED, "a cancelled save says so",
 	                  __FILE__, __LINE__);
 	df_file_update_result_free(&fixture_scratch->refused);
@@ -6880,7 +6881,7 @@ static void should_keep_metadata_through_a_lossless_edit(dd_test* t, dd_string n
 	fixture_scratch->spec = df_ff_inspect_rescan(path);
 	fixture_scratch->saved = df_files_update_av(&fixture_scratch->ff, path, path, edits, &fixture_scratch->carried,
 	                                            true, df_string_empty(), df_string_empty(), &fixture_scratch->spec,
-	                                            NULL, 0);
+	                                            NULL);
 	df_metadata_edits_free(&fixture_scratch->carried);
 	df_expect_bool_eq(t, true, df_file_op_result_success(&fixture_scratch->saved.op),
 	                  fixture_scratch->saved.op.error_message, __FILE__, __LINE__);
@@ -8238,7 +8239,7 @@ static void bulk_folder_run(bulk_folder* bf, const df_bulk_change* change, recor
 	df_item_set_init(&items);
 	(void)df_view_state_bulk_change_items(&bf->fx->state, change, &items);
 	const df_results results = {out_results->sink, NULL};
-	(void)df_view_state_run_bulk_change(&bf->fx->state, &results, change, &items);
+	(void)df_view_state_run_bulk_change(&bf->fx->state, &results, change, &items, (df_bulk_completion){0});
 	df_item_set_free(&items);
 }
 
@@ -8246,7 +8247,7 @@ static void bulk_folder_undo(bulk_folder* bf, recorded_results* out_results)
 {
 	recorded_results_init(out_results);
 	const df_results results = {out_results->sink, NULL};
-	df_view_state_undo_bulk_change(&bf->fx->state, &results);
+	df_view_state_undo_bulk_change(&bf->fx->state, &results, (df_bulk_completion){0});
 }
 
 // The tags a file holds, read from it and its sidecar rather than any index.
@@ -8968,6 +8969,80 @@ static df_gps coordinate_on(dd_string path)
 	                                         &md);
 	df_files_free(&ff);
 	return ok ? md.coordinate : df_gps_empty();
+}
+
+static bool date_nearby_photo(void* ctx, df_index_folder* clone, df_index_file* file)
+{
+	(void)clone;
+	const int32_t minute = *(const int32_t*)ctx;
+	file->has_metadata = true;
+	file->metadata = df_item_metadata_empty();
+	df_date_pack_add(&file->metadata.dates, DF_DATE_SOURCE_EXIF_ORIGINAL, make_date(2019, 7, 3, 10, minute, 0),
+	                 DF_DATE_PACK_NO_OFFSET);
+	if (minute == 0)
+	{
+		file->metadata.coordinate = df_gps_make(40.75, 14.48);
+	}
+	return true;
+}
+
+// A deferred placement used to check the previous bulk change and query the index before the write finished.
+static void should_finish_partial_nearby_placement(dd_test* t)
+{
+	bulk_folder f;
+	if (!DD_EXPECT(t, bulk_folder_init(t, &f, df_cs("nearby-review"))))
+	{
+		return;
+	}
+	uint8_t buf[DF_PATH_CAP];
+	const dd_slice_u8 path = dd_slice_of(buf, sizeof buf);
+	const dd_string source = df_intern(bulk_folder_copy(&f, df_cs("Test.jpg"), df_cs("source"), path));
+	const dd_string first = df_intern(bulk_folder_copy(&f, df_cs("IMG_9340.JPG"), df_cs("first"), path));
+	const dd_string second = df_intern(bulk_folder_copy(&f, df_cs("IMG_9340.JPG"), df_cs("second"), path));
+	const dd_string moved = df_intern(path_combine_file(f.folder, df_cs("moved.jpg"), path));
+	bulk_folder_open(&f);
+	const dd_string photos[] = {source, first, second};
+	for (int32_t i = 0; i < 3; ++i)
+	{
+		DD_EXPECT(t, df_index_items_update_file(&f.fx->index.items, photos[i], date_nearby_photo, &i, false));
+	}
+	df_async_set_mode(DF_ASYNC_DEFERRED);
+	df_view_state* vs = &f.fx->state;
+	df_locate_view_reset();
+	vs->view_mode = DF_VIEW_TYPE_LOCATE;
+	df_view_state_select_all(vs);
+	df_view_state_update_selection(vs);
+	df_view_locate_ops.activate(vs, (ld_size){400, 300});
+	df_locate_view_review_nearby();
+	(void)df_async_drain(1024);
+	df_expect_size_eq(t, 2, df_locate_view_tick_all_for_tests(), "two targets", __FILE__, __LINE__);
+	DD_EXPECT_OK(t, sys_path_rename(second, moved, NULL));
+	DD_EXPECT(t, df_locate_view_run());
+	DD_EXPECT(t, !df_locate_view_can_run() && !df_locate_view_can_undo_nearby());
+	DD_EXPECT(t, !df_locate_view_run());
+	DD_EXPECT(t, !df_locate_view_finds_nearby_for_tests());
+	(void)df_async_drain(1024);
+	DD_EXPECT(t, df_locate_view_can_undo_nearby());
+	DD_EXPECT(t, vs->bulk_change != NULL && vs->bulk_change->items.count == 1);
+	/* The missing target may also have disappeared from the index by now. */
+	DD_EXPECT(t, !df_locate_view_finds_nearby_for_tests() && df_locate_view_tick_all_for_tests() < 2);
+	DD_EXPECT(t, df_gps_equal(coordinate_on(first), df_gps_make(40.75, 14.48)));
+	DD_EXPECT(t, !df_gps_is_valid(coordinate_on(moved)));
+	DD_EXPECT_OK(t, sys_path_rename(moved, second, NULL));
+	DD_EXPECT_OK(t, sys_path_rename(first, moved, NULL));
+	df_locate_view_undo_nearby();
+	(void)df_async_drain(1024);
+	DD_EXPECT(t, df_locate_view_can_undo_nearby());
+	DD_EXPECT_OK(t, sys_path_rename(moved, first, NULL));
+	df_locate_view_undo_nearby();
+	DD_EXPECT(t, !df_locate_view_can_undo_nearby() && !df_locate_view_finds_nearby_for_tests());
+	(void)df_async_drain(1024);
+	DD_EXPECT(t, vs->bulk_change == NULL && !df_locate_view_can_undo_nearby());
+	DD_EXPECT(t, !df_gps_is_valid(coordinate_on(first)) && !df_gps_is_valid(coordinate_on(second)));
+	DD_EXPECT(t, df_gps_is_valid(coordinate_on(source)));
+	df_view_locate_ops.deactivate(vs);
+	df_locate_view_reset();
+	bulk_folder_free(&f);
 }
 
 // docs/locations.md#places-from-nearby-photos: the groups ticked in Places from nearby photos are written as one bulk
@@ -10162,6 +10237,7 @@ static const dd_test_case media_edit_cases[] = {
 	{"Should refuse a bulk change to a format that cannot hold it",
 	 should_refuse_a_bulk_change_to_a_format_that_cannot_hold_it},
 	{"Should write one file again and again", should_write_one_file_again_and_again},
+	{"Should finish a partial nearby placement before offering Undo", should_finish_partial_nearby_placement},
 	{"Should place items from a nearby photo and undo it IMG_9340.JPG", case_bulk_place_img_9340},
 	{"Should place items from a nearby photo and undo it engine.png", case_bulk_place_engine},
 	{"Should place items from a nearby photo and undo it gizmo.mp4", case_bulk_place_gizmo},

@@ -642,7 +642,8 @@ const df_image* df_apply_image_edits(const df_image* source, const df_image_edit
 		aff = df_affined_translate(aff, neg_tl);
 
 		const df_affined inc_aff = df_affined_invert(aff);
-		const ld_size canvas_extent = {edit_round_i32(transformed_crop.width), edit_round_i32(transformed_crop.height)};
+		const ld_size canvas_extent = {df_max_i32(1, edit_round_i32(transformed_crop.width)),
+		                               df_max_i32(1, edit_round_i32(transformed_crop.height))};
 
 		df_image* canvas = df_image_create(format, canvas_extent.width, canvas_extent.height);
 		if (canvas != NULL)

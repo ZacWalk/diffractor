@@ -113,13 +113,14 @@ textures alone ([Resilience](#resilience)).
 | A SID tune | The SID player (`src/ui_sid.c`) |
 | A tracker module | The tracker (`src/ui_tracker.c`), with its bank below unless fullscreen |
 | Other audio | The visualiser (`src/ui_music.c`) |
-| An archive | Its listing below, which scrolls, unless fullscreen |
+| An archive | A scrollable table of entry paths, sizes and modification dates |
 | A running C64 program | The C64's screen, as a picture, with its controls |
 | A C64 cartridge | The cartridge (`src/ui_c64.c`) |
-| Other Commodore media | Its listing (`src/ui_c64.c`), which scrolls, unless fullscreen |
-| Anything else | Its document, which scrolls, unless fullscreen |
+| Other Commodore media | A scrollable blue directory with Start below the visible rows (`src/ui_c64.c`) |
+| Anything else | The first MiB as text, Markdown, CSV or hex (`src/ui_document.c`) |
 
-A tune or a video that cannot be opened is shown as its document, or as nothing in fullscreen. With nothing to show,
+A tune or a video that cannot be opened is shown as its document. Text, hex, Markdown and tables fill the space
+above the selection details. In Fullscreen the reader fills the view and Escape returns to Items. With nothing to show,
 the canvas draws the application's logo at four times its size.
 
 **Pictures.** A photo and a comparison are drawn by libdesktop's picture viewer (`UI_VIEWER`), which receives the
@@ -135,12 +136,17 @@ are drawn ([Subtitles](#subtitles)). A still that replaces a video's frame lets 
 
 **Audio.** The visualiser (`df_music_visualizer_paint`) draws 32 bars a channel from levels of 0 to 1000 that
 `src/av_visualizer.c` computes: an FFT of 1024 samples, binned by log frequency and smoothed. The left channel's bars
-rise in the theme's light accent and the right's fall in its accent, each a rounded rectangle, across a band half the
-panel's inner width high, held to 96-300 dips (420 in fullscreen), over a rest line in the text colour at 12% opacity.
+rise and the right's fall. The player decodes ahead, but a window waits until playback reaches its centre
+(10.7 ms from its start at 48 kHz). Repainting the same instant does not advance the bars. Levels stay nearly
+linear near silence and compress louder peaks. Each pair shares a hue that varies with frequency and
+combined level, and grows more opaque as the sound gets louder. The band sits centred with margins, growing
+in whole multiples of 128 by 48 pixels up to 768 by 288, shrinking below 1x only for a smaller preview.
+The rest line uses the text colour at 12% opacity.
 A left click runs Play (`DF_CMD_PLAY`).
 
 **The C64.** In Items and Fullscreen, the UI thread copies lib64's latest published BGRX8 picture into the view's own
-buffer when notified. Libdesktop's `UI_FRAMEBUFFER` uploads only a new picture and fits it without stretching.
+buffer when notified. Libdesktop's `UI_FRAMEBUFFER` uploads only a new picture and fits it without stretching,
+above the centred Back and joystick buttons. Programs show the C64 listing without a second hex preview.
 Replacing or leaving the screen unbinds the pixels and drops the view's texture. A disk's listing is a separate
 texture, point-sampled at a whole scale and smoothed at any other.
 
@@ -162,7 +168,8 @@ so the bands run on the UI thread.
 `df_chart_surface_id_at` hit-tests. The pie draws again only when its size, its hole's colour, its data's
 generation, its raised wedge or the hover over its centre changes; the focused wedge is lightened by 0.14 and raised,
 and the hole takes the accent colour while the pointer is over it. The history chart draws at twice its size and
-averages each 2 x 2 block down. Both are point-sampled.
+averages each 2 x 2 block down. A raised month keeps its resting hit area. After a pan or data refresh, the
+calendar checks the pointer against the new hit map before updating the bubble. Both charts are point-sampled.
 
 **The plasma** (`src/ui_plasma.c`) behind the toolbar's logo is a 96 x 96 BGRX8 field, made at most 20 times a second
 (`DF_PLASMA_FPS`). It shows its colours while work runs or the pointer is over it, and otherwise fades over 8 s to
@@ -238,6 +245,16 @@ it is 10-bit 4:2:0, and BGRX8, converted on the CPU, otherwise; NV12 and P010 al
 even size, as Direct3D does. An interlaced frame is deinterlaced into two pictures (`df_av_deinterlace_field`). Its
 colour matrix is the one the stream states, or else BT.2020 for BT.2020, PQ or HLG video, BT.709 for video 1280 wide
 or more than 576 high, and BT.601 below that; the range is limited unless the stream says full.
+
+## Video playback
+
+The audio clock drives the pictures where sound is available. While playing, the decode worker releases queued
+pictures superseded by a newer picture already reached by that clock, keeping one current picture and the future
+read-ahead. Queue eviction shares the presentation lock with UI selection, so it cannot change the front between
+the presenter's inspection and removal. The worker wakes when a queued picture becomes superseded, without waiting
+for the UI's next turn.
+A busy UI therefore drops display frames rather than throttling decoding to its refresh rate. Silent video follows
+the monotonic clock through UI stalls too. Paused pictures and seek settling keep their requested frames.
 
 ## Hardware video
 

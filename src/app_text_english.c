@@ -1143,7 +1143,7 @@ const dd_string df_text_english[DF_TEXT_COUNT] = {
 	DD_STR("That name belongs to a clip in this movie. Choose another name."),
 	DD_STR("Rendered {}."),
 	DD_STR("Rendering was canceled. Nothing was written."),
-	DD_STR("YouTube Short: upright, three minutes at most"),
+	DD_STR("YouTube Short (9:16, max 3 min)"),
 	DD_STR("Its items run {}, so it fades out at three minutes."),
 	DD_STR("It ends where the tune starts again, so YouTube loops it seamlessly."),
 	DD_STR("Render each item as its own Short"),
@@ -1346,8 +1346,8 @@ const dd_string df_text_english[DF_TEXT_COUNT] = {
 	DD_STR("{} of {} read, {} found. About {} left."),
 	DD_STR("All {} read, {} found."),
 	DD_STR("Delete face data"),
-	DD_STR("The faces found in {} will be removed and face search turned off. Names in your files are kept."),
-	DD_STR("The faces found in your pictures will be removed and face search turned off. Names in your files are kept."),
+	DD_STR("Face search could not start and is now off."),
+	DD_STR("Face search will turn off and its results for all photos and videos will be deleted. Names in your files are kept."),
 	DD_STR("Also forget names and review decisions made in Diffractor"),
 	DD_STR("Forget names and decisions?"),
 	DD_STR("{} and {} made in Diffractor will be forgotten. This cannot be undone: export face data first if you might want them back. Names saved in your photos are kept."),
@@ -1470,6 +1470,19 @@ const dd_string df_text_english[DF_TEXT_COUNT] = {
 	DD_STR("Include subfolders"),
 	DD_STR("Read .nfo metadata"),
 	DD_STR("Save && close"),
+	DD_STR("Drives"),
+	DD_STR("Ratings"),
+	DD_STR("Labels"),
+	DD_STR("Search folders or enter a path"),
+	DD_STR("Search apps and tools"),
+	DD_STR("Copy to"),
+	DD_STR("Move to"),
+	DD_STR("Conflict - skipped"),
+	DD_STR("Run applies all planned actions, not just selected rows."),
+	DD_STR("Import history does not check that the destination still exists."),
+	DD_STR("Scan incomplete. Could not list '{}'. Check the folder and analyze again."),
+	DD_STR("Could not safely undo the sidecar copy. Check '{}'."),
+	DD_STR("File moved. Could not remove the original sidecar '{}'."),
 };
 
 const dd_string df_text_names[DF_TEXT_COUNT] = {
@@ -2807,7 +2820,7 @@ const dd_string df_text_names[DF_TEXT_COUNT] = {
 	DD_STR("face_search_progress_fmt"),
 	DD_STR("face_search_done_fmt"),
 	DD_STR("face_search_delete"),
-	DD_STR("face_search_delete_fmt"),
+	DD_STR("face_search_start_failed"),
 	DD_STR("face_search_delete_all"),
 	DD_STR("face_search_forget"),
 	DD_STR("faces_forget_title"),
@@ -2931,6 +2944,19 @@ const dd_string df_text_names[DF_TEXT_COUNT] = {
 	DD_STR("options_subfolders_check"),
 	DD_STR("options_read_nfo_check"),
 	DD_STR("command_save_and_close"),
+	DD_STR("sidebar_drives"),
+	DD_STR("sidebar_ratings"),
+	DD_STR("sidebar_labels"),
+	DD_STR("search_destinations"),
+	DD_STR("search_apps_tools"),
+	DD_STR("chooser_copy_to"),
+	DD_STR("chooser_move_to"),
+	DD_STR("sync_conflict"),
+	DD_STR("review_all_actions"),
+	DD_STR("import_history_note"),
+	DD_STR("scan_incomplete_fmt"),
+	DD_STR("import_sidecar_kept_fmt"),
+	DD_STR("import_cleanup_fmt"),
 };
 
 const df_plural_text df_plural_english[DF_PLURAL_COUNT] = {
@@ -3006,6 +3032,7 @@ const df_plural_text df_plural_english[DF_PLURAL_COUNT] = {
 	{DD_STR("1 file could not be read."), DD_STR("{count} files could not be read.")},
 	{DD_STR("1 file is on a drive or folder that isn't available."), DD_STR("{count} files are on drives or folders that aren't available.")},
 	{DD_STR("{first-name} could not be read from the device."), DD_STR("{first-name} and {other} other files could not be read from the device.")},
+	{DD_STR("{count} item selected"), DD_STR("{count} items selected")},
 };
 
 const dd_string df_plural_names[DF_PLURAL_COUNT] = {
@@ -3081,5 +3108,6 @@ const dd_string df_plural_names[DF_PLURAL_COUNT] = {
 	DD_STR("face_search_unreadable_files_fmt"),
 	DD_STR("face_search_waiting_files_fmt"),
 	DD_STR("import_device_unreadable_fmt"),
+	DD_STR("items_selected_fmt"),
 };
 // clang-format on

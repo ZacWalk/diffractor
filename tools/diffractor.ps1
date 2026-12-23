@@ -548,7 +548,7 @@ function Copy-LicenceTexts {
     # must travel with every copy, and libaom, whose BSD licence and the Alliance for Open Media's patent
     # licence ask the same of a binary, as do the BSD licence of the libfacedetection weights and the Apache
     # licence of the SFace weights face search compiles in. The installer, the zip and the Store package
-    # each carry all eight, renamed .txt so they open from Explorer.
+    # also carry the libtiff and X3F notices, renamed .txt so they open from Explorer.
     param(
         [string]$Destination
     )
@@ -558,6 +558,8 @@ function Copy-LicenceTexts {
     Copy-Item (Join-Path $RepoRoot "licences/GPL-3.0.txt") (Join-Path $Destination "COPYING.GPLv3.txt") -Force
     Copy-Item (Join-Path $RepoRoot "licences/LGPL-2.1.txt") (Join-Path $Destination "COPYING.LGPLv2.1.txt") -Force
     Copy-Item (Join-Path $RepoRoot "licences/libaom-BSD-2-Clause.txt") (Join-Path $Destination "LICENSE.libaom.txt") -Force
+    Copy-Item (Join-Path $RepoRoot "licences/libtiff.txt") (Join-Path $Destination "LICENSE.libtiff.txt") -Force
+    Copy-Item (Join-Path $RepoRoot "licences/X3F.txt") (Join-Path $Destination "LICENSE.X3F.txt") -Force
     Copy-Item (Join-Path $RepoRoot "licences/AOM-Patent-License-1.0.txt") (Join-Path $Destination "PATENTS.libaom.txt") -Force
     Copy-Item (Join-Path $RepoRoot "licences/libfacedetection-BSD-3-Clause.txt") (Join-Path $Destination "LICENSE.libfacedetection.txt") -Force
     Copy-Item (Join-Path $RepoRoot "licences/Apache-2.0.txt") (Join-Path $Destination "LICENSE.sface.txt") -Force
@@ -686,6 +688,8 @@ function Build-Desktop {
         "COPYING.GPLv3.txt",
         "COPYING.LGPLv2.1.txt",
         "LICENSE.libaom.txt",
+        "LICENSE.libtiff.txt",
+        "LICENSE.X3F.txt",
         "PATENTS.libaom.txt",
         "LICENSE.libfacedetection.txt",
         "LICENSE.sface.txt",
@@ -1563,6 +1567,20 @@ function Deploy-Desktop {
         Write-Host "Error: Upload failed" -ForegroundColor Red
         exit $LASTEXITCODE
     }
+
+    # Verify the routes used by installed copies, including redirects and stale caches.
+    $client = [System.Net.Http.HttpClient]::new()
+    try {
+        foreach ($package in Get-DesktopPackages) {
+            $url = "https://diffractor.com/$($package.Setup)"
+            $expected = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $RepoRoot $package.Setup)).Hash
+            $stream = $client.GetStreamAsync($url).GetAwaiter().GetResult()
+            try {
+                $actual = (Get-FileHash -Algorithm SHA256 -InputStream $stream).Hash
+                if ($actual -ne $expected) { throw "$url does not serve the uploaded installer." }
+            } finally { $stream.Dispose() }
+        }
+    } finally { $client.Dispose() }
     
     Write-Host ""
     Write-Host "============================================================================" -ForegroundColor Green

@@ -356,6 +356,7 @@ static void write_faces_answer(size_t listed, size_t offset, ui_agent_result* re
 	txt_json_writer_object(json);
 	txt_json_writer_member_boolean(json, df_cs("enabled"), enabled);
 	txt_json_writer_member_boolean(json, df_cs("paused"), paused);
+	txt_json_writer_member_boolean(json, df_cs("schedule_failed"), progress.schedule_failed);
 	txt_json_writer_member_boolean(json, df_cs("photos"), photos);
 	txt_json_writer_member_boolean(json, df_cs("videos"), videos);
 	txt_json_writer_member_integer(json, df_cs("pictures"), (int64_t)progress.eligible);
@@ -385,6 +386,10 @@ static void write_faces_answer(size_t listed, size_t offset, ui_agent_result* re
 	if (paused)
 	{
 		ld_string_buf_add(text, df_cs(", paused"));
+	}
+	else if (progress.schedule_failed)
+	{
+		ld_string_buf_add(text, df_cs(", scan could not be scheduled"));
 	}
 	ld_string_buf_add(text, df_cs(": "));
 	df_mcp_buf_add_u64(text, progress.done);

@@ -41,7 +41,6 @@
 #include "libdesktop/sys/transfer.h"
 #include "libdesktop/text/compare.h"
 #include "libdesktop/text/date.h"
-#include "libdesktop/text/number.h"
 #include "libdesktop/text/strings.h"
 #include "libdesktop/text/utf.h"
 
@@ -59,6 +58,7 @@
 
 #include <archive.h>
 #include <archive_entry.h>
+#include <zlib.h>
 
 #include <float.h>
 #include <math.h>
@@ -328,40 +328,95 @@ static void move_file_op_into(dd_string from, dd_string to, bool fail_if_exists,
 	}
 }
 
-static void replace_file_op_into(dd_string dst, dd_string src, bool create_original, bool check_dst_attrs,
-                                 sys_file_info expected_dst_attrs, df_file_op_result* res)
+bool df_file_crc32_checked(dd_string path, const df_cancel* cancel, uint32_t cancel_gen, uint32_t* out_crc)
+{
+	sys_file f = {0};
+	const sys_open_mode mode = {SYS_ACCESS_READ, SYS_OPEN_EXISTING, SYS_SHARE_READ, 0, true};
+	if (sys_file_open(path, mode, &f, NULL) != DD_OK)
+	{
+		return false;
+	}
+
+	const size_t capacity = 1024 * 1024;
+	const dd_allocator* alloc = df_alloc();
+	uint8_t* buf = dd_alloc(alloc, capacity);
+	if (buf == NULL)
+	{
+		df_log(df_cs("file_crc32_checked"), dd_status_name(DD_NO_MEMORY));
+		sys_file_close(&f);
+		return false;
+	}
+	uint64_t offset = 0;
+	uint32_t crc = 0;
+	bool ok = true;
+	for (;;)
+	{
+		size_t got = 0;
+		if ((cancel != NULL && df_cancelled(cancel, cancel_gen)) ||
+		    sys_file_read_at(&f, offset, dd_slice_of(buf, capacity), &got, NULL) != DD_OK)
+		{
+			ok = false;
+			break;
+		}
+		if (got == 0)
+		{
+			break;
+		}
+		/* These checks are paired in memory, independent of the index's persisted CRC-32C. */
+		crc = (uint32_t)crc32(crc, buf, (uInt)got);
+		offset += got;
+	}
+	sys_file_close(&f);
+	dd_free(alloc, buf, capacity);
+	if (ok)
+	{
+		*out_crc = crc;
+	}
+	return ok;
+}
+
+static bool file_still_matches(dd_string path, const sys_file_info* expected)
+{
+	sys_file_info current;
+	return sys_path_info(path, &current, NULL) == DD_OK && current.modified == expected->modified &&
+	       current.size == expected->size && current.kind == expected->kind && current.created == expected->created;
+}
+
+static void replace_file_op_into(dd_string dst, dd_string src, bool create_original, bool fresh_backup,
+                                 const df_file_update_publish* pub, df_file_op_result* res)
 {
 	memset(res, 0, sizeof *res);
 	res->code = DF_FILE_OP_OK;
 	dd_error err = {0};
 
-	if (check_dst_attrs)
+	if (pub != NULL && pub->require_unchanged_destination && !file_still_matches(dst, &pub->destination_attributes))
 	{
-		sys_file_info current = {0};
-		if (sys_path_info(dst, &current, &err) != DD_OK)
-		{
-			set_op_error(res, &err, "destination changed since review");
-			return;
-		}
-		if (current.modified != expected_dst_attrs.modified || current.size != expected_dst_attrs.size)
-		{
-			set_op_error(res, NULL, "destination changed since review");
-			return;
-		}
+		set_op_error(res, NULL, "destination changed since review");
+		return;
 	}
 
-	if (create_original && path_exists(dst))
+	if (fresh_backup || (create_original && path_exists(dst)))
 	{
 		const dd_string folder = sys_path_folder(dst);
 		const dd_string name = sys_path_file_name(dst);
 		const dd_string ext = sys_path_extension(dst);
 		const size_t stem_len = name.len >= ext.len ? name.len - ext.len : name.len;
 		char orig_name[DF_NAME_CAP];
-		(void)snprintf(orig_name, sizeof orig_name, "%.*s.original%.*s", (int)stem_len, (const char*)name.p,
-		               (int)ext.len, (const char*)ext.p);
+		const int n = snprintf(orig_name, sizeof orig_name, "%.*s.original%.*s", (int)stem_len, (const char*)name.p,
+		                       (int)ext.len, (const char*)ext.p);
+		if (n <= 0 || (size_t)n >= sizeof orig_name)
+		{
+			set_op_error(res, NULL, "backup name too long");
+			return;
+		}
 		char orig_buf[DF_PATH_CAP];
 		const dd_string orig_path = df_path_combine(folder, df_cs(orig_name), dd_slice_of(orig_buf, sizeof orig_buf));
-		if (!path_exists(orig_path))
+		if (fresh_backup && path_exists(orig_path))
+		{
+			set_op_error(res, NULL, "A backup already exists. Use Save As to keep the current recording intact.");
+			return;
+		}
+		if (fresh_backup || !path_exists(orig_path))
 		{
 			dd_arena scratch;
 			dd_arena_init_growable(&scratch, df_alloc(), 16 * 1024);
@@ -386,6 +441,18 @@ static void replace_file_op_into(dd_string dst, dd_string src, bool create_origi
 	sys_file handle = {0};
 	const bool have_handle = (sys_file_open(src, mode, &handle, &err) == DD_OK);
 
+	if (pub != NULL && pub->cancel != NULL && df_cancelled(pub->cancel, pub->cancel_gen))
+	{
+		sys_file_close(&handle);
+		res->code = DF_FILE_OP_CANCELLED;
+		return;
+	}
+	if (pub != NULL && pub->require_unchanged_destination && !file_still_matches(dst, &pub->destination_attributes))
+	{
+		sys_file_close(&handle);
+		set_op_error(res, NULL, "destination changed while saving");
+		return;
+	}
 	dd_status st = sys_path_replace(src, dst, &err);
 	if (st != DD_OK && have_handle)
 	{
@@ -434,7 +501,7 @@ static void replace_file_op_into(dd_string dst, dd_string src, bool create_origi
 df_file_op_result df_replace_file(dd_string dst, dd_string src, bool create_original)
 {
 	df_file_op_result result;
-	replace_file_op_into(dst, src, create_original, false, (sys_file_info){0}, &result);
+	replace_file_op_into(dst, src, create_original, false, NULL, &result);
 	return result;
 }
 
@@ -1175,6 +1242,15 @@ static void update_photo_stage(df_files* self, dd_string path_src, dd_string pat
 	else
 	{
 		const ld_size dimensions_in = df_file_load_result_dimensions(&loaded);
+		/* Convert's limit is a ceiling, even when the index had missing or stale dimensions. */
+		df_image_edits limited;
+		if (reencode && df_image_edits_has_scale(photo_edits) && dimensions_in.width > 0 && dimensions_in.height > 0 &&
+		    dimensions_in.width <= photo_edits->scale.width && dimensions_in.height <= photo_edits->scale.height)
+		{
+			limited = *photo_edits;
+			limited.scale = (ld_size){0, 0};
+			photo_edits = &limited;
+		}
 		const bool dst_path_is_jpeg = df_files_is_jpeg(path_dst);
 		const bool jpeg_to_jpeg = df_encoded_image_is_jpeg(loaded.i) && dst_path_is_jpeg;
 		const bool no_loss = df_image_edits_is_no_loss(photo_edits, dimensions_in);
@@ -1610,7 +1686,7 @@ static void update_sidecar_only(dd_string path_src, dd_string path_dst, dd_strin
 	}
 	else
 	{
-		replace_file_op_into(path_dst_xmp, df_cs(staged->xmp_path), false, false, (sys_file_info){0}, result);
+		replace_file_op_into(path_dst_xmp, df_cs(staged->xmp_path), false, false, NULL, result);
 		if (df_file_op_result_failed(result))
 		{
 			(void)sys_path_delete(path_temp_xmp, NULL);
@@ -1762,7 +1838,7 @@ static void move_staged_index(dd_string path_dst, dd_string path_temp, dd_string
 		}
 		else if (moved == DF_AV_INDEX_MOVED)
 		{
-			replace_file_op_into(path_temp, path_moved, false, false, (sys_file_info){0}, swapped);
+			replace_file_op_into(path_temp, path_moved, false, false, NULL, swapped);
 			if (df_file_op_result_failed(swapped))
 			{
 				*result = *swapped;
@@ -1804,7 +1880,7 @@ static void restore_failed_sidecar(dd_string path_dst, dd_string path_rollback, 
 
 	if (rollback_file_created)
 	{
-		replace_file_op_into(path_dst, path_rollback, false, false, (sys_file_info){0}, rollback_result);
+		replace_file_op_into(path_dst, path_rollback, false, false, NULL, rollback_result);
 		sys_file_close(&rollback_result->coherent_handle);
 		*rollback_holds_sole_original = df_file_op_result_failed(rollback_result);
 
@@ -1844,7 +1920,7 @@ static void publish_staged_sidecar(dd_string path_dst, dd_string path_dst_xmp, d
 	}
 	else
 	{
-		replace_file_op_into(path_dst_xmp, path_temp_xmp, create_original, false, (sys_file_info){0}, xmp_replace);
+		replace_file_op_into(path_dst_xmp, path_temp_xmp, create_original, false, NULL, xmp_replace);
 	}
 
 	if (df_file_op_result_failed(xmp_replace))
@@ -1924,7 +2000,16 @@ static void update_staged(df_files* self, dd_string path_src, dd_string path_dst
 			df_files_call_before_update_publish(path_dst);
 		}
 
-		if (df_file_op_result_success(result) && cancel != NULL && df_cancelled(cancel, cancel_gen))
+		if (df_file_op_result_success(result) && pub->source != NULL)
+		{
+			uint32_t crc = 0;
+			if (!df_file_crc32_checked(path_src, cancel, cancel_gen, &crc) || crc != pub->source->crc ||
+			    !file_still_matches(path_src, &pub->source->attributes))
+			{
+				set_op_error(result, NULL, "The source changed or could not be verified. Nothing was saved.");
+			}
+		}
+		if (cancel != NULL && df_cancelled(cancel, cancel_gen))
 		{
 			result->code = DF_FILE_OP_CANCELLED;
 		}
@@ -1940,8 +2025,9 @@ static void update_staged(df_files* self, dd_string path_src, dd_string path_dst
 			}
 			else
 			{
-				replace_file_op_into(path_dst, path_temp, create_original, pub->require_unchanged_destination,
-				                     pub->destination_attributes, result);
+				const bool lossy_repair = !path_change && av_report != NULL &&
+				                          (av_report->repair_skipped > 0 || av_report->repair_ended_at >= 0.0);
+				replace_file_op_into(path_dst, path_temp, create_original, lossy_repair, pub, result);
 			}
 		}
 
@@ -1990,6 +2076,12 @@ static void files_update_with_scratch(df_files* self, dd_string path_src, dd_str
 
 	const df_file_update_publish default_pub = {0};
 	const df_file_update_publish* pub = publish != NULL ? publish : &default_pub;
+	if (pub->source != NULL && !file_still_matches(path_src, &pub->source->attributes))
+	{
+		set_op_error(result, NULL,
+		             "The file changed since Edit opened it. Nothing was saved. Reopen the file to review it.");
+		return;
+	}
 
 	df_file_type_ref op_type = NULL;
 
@@ -2070,8 +2162,8 @@ static void files_update_with_scratch(df_files* self, dd_string path_src, dd_str
 
 	if (!done)
 	{
-		const bool may_patch = !path_change && !has_photo_edits && !create_original && !in_sidecar && av == NULL &&
-		                       df_file_type_has_trait(mt, DF_FILE_TRAIT_IN_PLACE_METADATA);
+		const bool may_patch = pub->source == NULL && !path_change && !has_photo_edits && !create_original &&
+		                       !in_sidecar && av == NULL && df_file_type_has_trait(mt, DF_FILE_TRAIT_IN_PLACE_METADATA);
 
 		if (may_patch)
 		{
@@ -2126,7 +2218,8 @@ static void files_update_with_scratch(df_files* self, dd_string path_src, dd_str
 
 	if (!done)
 	{
-		const bool sidecar_only = !path_change && !has_photo_edits && !create_original && in_sidecar && av == NULL;
+		const bool sidecar_only = pub->source == NULL && !path_change && !has_photo_edits && !create_original &&
+		                          in_sidecar && av == NULL;
 		if (sidecar_only)
 		{
 			op_type = mt;
@@ -2197,7 +2290,8 @@ df_file_update_result df_files_update(df_files* self, dd_string path_src, dd_str
 	df_file_update_result_init(&result);
 	bool live_file_maybe_changed = false;
 	files_update_into(self, path_src, path_dst, metadata_edits, photo_edits, params, create_original, src_xmp_name,
-	                  dst_xmp_name, publish, &live_file_maybe_changed, NULL, NULL, 0, &result.op, NULL);
+	                  dst_xmp_name, publish, &live_file_maybe_changed, NULL, publish != NULL ? publish->cancel : NULL,
+	                  publish != NULL ? publish->cancel_gen : 0, &result.op, NULL);
 	df_files_finish_update(self, &result, live_file_maybe_changed, path_dst, dst_xmp_name, rescan);
 	return result;
 }
@@ -2213,13 +2307,14 @@ df_file_update_result df_files_update_in_place(df_files* self, dd_string path, c
 df_file_update_result df_files_update_av(df_files* self, dd_string path_src, dd_string path_dst,
                                          const struct df_av_edits* edits, const df_metadata_edits* carried,
                                          bool create_original, dd_string src_xmp_name, dd_string dst_xmp_name,
-                                         const df_rescan_spec* rescan, const df_cancel* cancel, uint32_t cancel_gen)
+                                         const df_rescan_spec* rescan, const df_file_update_publish* publish)
 {
 	df_file_update_result result;
 	df_file_update_result_init(&result);
 	bool live_file_maybe_changed = false;
-	files_update_into(self, path_src, path_dst, carried, NULL, NULL, create_original, src_xmp_name, dst_xmp_name, NULL,
-	                  &live_file_maybe_changed, edits, cancel, cancel_gen, &result.op, &result);
+	files_update_into(self, path_src, path_dst, carried, NULL, NULL, create_original, src_xmp_name, dst_xmp_name,
+	                  publish, &live_file_maybe_changed, edits, publish != NULL ? publish->cancel : NULL,
+	                  publish != NULL ? publish->cancel_gen : 0, &result.op, &result);
 	df_files_finish_update(self, &result, live_file_maybe_changed, path_dst, dst_xmp_name, rescan);
 	return result;
 }
@@ -2321,14 +2416,17 @@ dd_status df_files_list_archive(dd_string zip_file_path, df_array* out)
 	archive_read_support_filter_all(a);
 	archive_read_support_format_all(a);
 
+	dd_status result = DD_IO;
 	if (archive_read_open_filename(a, path_cstr, 10240) == ARCHIVE_OK)
 	{
+		result = DD_LIMIT;
 		struct archive_entry* entry = NULL;
 		for (size_t examined = 0; examined < DF_MAX_ARCHIVE_ENTRIES; ++examined)
 		{
 			const int status = archive_read_next_header(a, &entry);
 			if (status == ARCHIVE_EOF)
 			{
+				result = DD_OK;
 				break;
 			}
 			if (status != ARCHIVE_OK)
@@ -2337,12 +2435,14 @@ dd_status df_files_list_archive(dd_string zip_file_path, df_array* out)
 				df_log_once(df_cs("df_files_list_archive"), df_cs(error != NULL ? error : "Cannot read archive entry"));
 				if (status != ARCHIVE_WARN)
 				{
+					result = DD_MALFORMED;
 					break;
 				}
 			}
 			if (entry == NULL)
 			{
 				df_log_once(df_cs("df_files_list_archive"), df_cs("Archive reader returned no entry"));
+				result = DD_MALFORMED;
 				break;
 			}
 
@@ -2359,16 +2459,19 @@ dd_status df_files_list_archive(dd_string zip_file_path, df_array* out)
 				archive_read_free(a);
 				return DD_NO_MEMORY;
 			}
+			item->key = out->count;
+			item->ui_state = 0;
 			df_text_copy(dd_slice_of(item->filename, sizeof item->filename), df_cs(pathname));
 			const int64_t entry_size = (int64_t)archive_entry_size(entry);
 			item->uncompressed_size = entry_size > 0 ? (uint64_t)entry_size : 0;
 			item->modified = archive_entry_modified(entry);
+			item->modified_seconds = item->modified / 10000000 - 11644473600LL;
 		}
 		archive_read_close(a);
 	}
 
 	archive_read_free(a);
-	return DD_OK;
+	return result;
 }
 
 /* ---- Language matching & FFmpeg metadata parsing ------------------------------------------------------------- */

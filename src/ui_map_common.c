@@ -583,20 +583,17 @@ static const df_bytes* download_from_osm(void* ctx, df_map_tile_id coord)
 			dd_block_free(&response->block, df_alloc());
 		}
 	}
-	else
-	{
-		/* No response at all: drop the connection so the next request reconnects. */
-		sys_mutex_lock_exclusive(&g_osm_host_lock);
-		if (g_osm_host == host)
-		{
-			web_host_destroy(g_osm_host, df_alloc());
-			g_osm_host = NULL;
-		}
-		sys_mutex_unlock_exclusive(&g_osm_host_lock);
-	}
 
 	dd_arena_free(&scratch);
 	return result;
+}
+
+void df_map_osm_host_shutdown(void)
+{
+	sys_mutex_lock_exclusive(&g_osm_host_lock);
+	web_host_destroy(g_osm_host, df_alloc());
+	g_osm_host = NULL;
+	sys_mutex_unlock_exclusive(&g_osm_host_lock);
 }
 
 /* ---- Tile entry state machine -------------------------------------------------------------------------------- */

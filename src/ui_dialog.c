@@ -129,7 +129,7 @@ static const ui_def df_generic_dialog_def[] = {
      .state = (uint32_t)offsetof(df_generic_dialog_block, text),
      .buffer = (uint32_t)offsetof(df_generic_dialog_block, text_buf),
      .capacity = (uint32_t)sizeof(((df_generic_dialog_block*)0)->text_buf),
-     .flags = UI_WRAP},
+     .flags = UI_WRAP | UI_NO_FOCUS},
 	{.kind = UI_FORM,
      .id = DF_DLG_ID_INPUT,
      .state = (uint32_t)offsetof(df_generic_dialog_block, form),
@@ -171,7 +171,7 @@ static const ui_def df_generic_dialog_def[] = {
      .state = (uint32_t)offsetof(df_generic_dialog_block, btn[3]),
      .buffer = (uint32_t)offsetof(df_generic_dialog_block, btn_buf[3]),
      .capacity = (uint32_t)sizeof(((df_generic_dialog_block*)0)->btn_buf[3])},
-	DF_DIALOG_CLOSE(df_generic_dialog_block, close_btn, DF_DLG_ID_CLOSE, 0),
+	DF_DIALOG_CLOSE(df_generic_dialog_block, close_btn, DF_DLG_ID_CLOSE, UI_NO_FOCUS),
 };
 
 static const ui_def df_status_dialog_def[] = {
@@ -326,6 +326,11 @@ static void stack_remove(ui_view* view)
 				state.stack[j - 1] = state.stack[j];
 			}
 			state.stack_count -= 1;
+			if (state.stack_count == 0)
+			{
+				/* Commands refreshed while modal were disabled, even if the dialog was cancelled. */
+				df_frame_invalidate_view(DF_VIEW_INVALID_COMMAND_STATE);
+			}
 			return;
 		}
 	}
@@ -753,6 +758,7 @@ static dd_status dialog_show_ex_in_window(ui_window* w, const df_dialog_spec* sp
 		ui_update(&state.generic.view, DF_DLG_ID_EXTRA_CANVAS);
 	}
 
+	bool focus_input = multiline;
 	if (spec->form_fields != NULL && spec->form_field_count > 0 && spec->form_struct != NULL)
 	{
 		const size_t data_size = calc_form_data_size(spec->form_fields, spec->form_field_count);
@@ -767,9 +773,23 @@ static dd_status dialog_show_ex_in_window(ui_window* w, const df_dialog_spec* sp
 		{
 			df_log(df_cs("dialog form binding"), dd_status_name(bind_st));
 		}
+		else
+		{
+			for (uint32_t i = 0; i < form.field_count; ++i)
+			{
+				const ui_form_field* field = &form.fields[i];
+				if (field->type == UI_TYPE_CHARS && (field->flags & (UI_FORM_DISABLED | UI_FORM_READ_ONLY)) == 0)
+				{
+					state.generic.form.focus = i + 1;
+					focus_input = true;
+					break;
+				}
+			}
+		}
 	}
 
 	const uint32_t escape_index = generic_escape_button();
+	uint32_t primary = DF_DLG_ID_BTN_0;
 	for (uint32_t i = 0; i < 4; ++i)
 	{
 		for (size_t k = 0; k < sizeof state.generic_def / sizeof state.generic_def[0]; ++k)
@@ -783,6 +803,7 @@ static dd_status dialog_show_ex_in_window(ui_window* w, const df_dialog_spec* sp
 		if (i < state.generic_button_count && state.generic_buttons[i] == state.generic_default_button)
 		{
 			state.generic.btn[i].control.flags |= UI_PRIMARY;
+			primary = DF_DLG_ID_BTN_0 + i;
 		}
 		else
 		{
@@ -800,10 +821,7 @@ static dd_status dialog_show_ex_in_window(ui_window* w, const df_dialog_spec* sp
 	}
 
 	ui_update_view(&state.generic.view);
-	if (multiline)
-	{
-		(void)ui_focus(&state.generic.view, DF_DLG_ID_INPUT);
-	}
+	(void)ui_focus(&state.generic.view, focus_input ? DF_DLG_ID_INPUT : primary);
 	return DD_OK;
 }
 
@@ -904,6 +922,7 @@ dd_status df_dialog_status_show(uint32_t icon, dd_string text, bool can_cancel, 
 	ui_show(&state.status.view, DF_STATUS_ID_ICON, icon != 0);
 	ui_show(&state.status.view, DF_STATUS_ID_CANCEL, can_cancel);
 	ui_update_view(&state.status.view);
+	(void)ui_focus(&state.status.view, can_cancel ? DF_STATUS_ID_CANCEL : DF_STATUS_ID_CLOSE);
 	return DD_OK;
 }
 

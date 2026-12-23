@@ -4396,11 +4396,6 @@ static void should_list_each_person_a_picture_names(dd_test* t)
 	                  combined != NULL && combined->people.count == 1 && ann_c != NULL && ann_c->pictures == 1 &&
 	                      ann_c->named.count == 2,
 	                  "one person keeps both regions without counting the same picture twice", __FILE__, __LINE__);
-	if (combined != NULL)
-	{
-		df_faces_view_model_release(combined);
-	}
-
 	df_array after;
 	df_array_init(&after, sizeof(uint8_t));
 	(void)df_test_read_file(path, &after);
@@ -4410,6 +4405,42 @@ static void should_list_each_person_a_picture_names(dd_test* t)
 	df_array_free(&before);
 	df_array_free(&after);
 
+	// A combined person can have more than one spelling in the same XMP packet.
+	df_face_name_plan plan;
+	df_face_name_plan_init(&plan);
+	if (DD_EXPECT(t, ann_c != NULL && df_plan_person_rename(ann_c, df_cs("Anna"), &plan) == DD_OK &&
+	                     plan.edits.count == 1))
+	{
+		const df_face_edits_entry* entry = df_array_at(&plan.edits, 0);
+		DD_EXPECT(t, entry->edits.edits.count == 2);
+		df_metadata_edits_init(&storage->edits);
+		storage->edits.has_faces = true;
+		DD_EXPECT_OK(t, df_face_name_edits_copy(&storage->edits.faces, &entry->edits));
+		DD_EXPECT(t, write_picture_names(path, &storage->edits));
+		df_metadata_edits_free(&storage->edits);
+		df_files ff;
+		if (DD_EXPECT_OK(t, df_files_init(&ff)))
+		{
+			df_file_scan_result scan = df_ff_scan_file(&ff, path, df_string_empty());
+			df_item_metadata md = df_item_metadata_empty();
+			df_file_scan_result_to_props(&scan, &md);
+			df_array regions;
+			df_array_init(&regions, sizeof(df_faces_named_region));
+			DD_EXPECT_OK(t, df_faces_unpack_regions(md.face_regions, df_item_metadata_dimensions(&md), md.orientation,
+			                                       &regions));
+			DD_EXPECT(t, regions.count == 2);
+			for (size_t i = 0; i < regions.count; ++i)
+			{
+				const df_faces_named_region* region = df_array_at(&regions, i);
+				DD_EXPECT(t, dd_string_eq(region->name, df_cs("Anna")));
+			}
+			df_array_free(&regions);
+			df_file_scan_result_free(&scan);
+			df_files_free(&ff);
+		}
+	}
+	df_face_name_plan_free(&plan);
+	df_faces_view_model_release(combined);
 	df_test_fixture_destroy(fx);
 	dd_free(t->alloc, storage, sizeof *storage);
 }
@@ -4537,7 +4568,20 @@ static void should_reject_hide_and_reassign_unmatched_file_metadata_face_region(
 		df_make_faces_view_model(&v.fx->index, NULL, NULL, never_cancel, NULL, (df_faces_scope){0});
 	df_expect_bool_eq(t, true, df_faces_view_model_find_person(after_not_face, df_cs("Alice")) == NULL,
 	                  "marking not a face removes the unmatched file region from Alice", __FILE__, __LINE__);
+	df_view_faces_model_arrived_for_tests(&v.fx->state, after_not_face);
 	df_faces_view_model_release(after_not_face);
+	faces_view_fixture_select_row(&v, DF_FACE_ROW_HIDDEN_FACES);
+	cells = df_view_faces_cells(&ccount);
+	if (DD_EXPECT(t, ccount == 1 && cells[0].hidden && cells[0].not_a_face))
+	{
+		df_view_faces_select_cells(&v.fx->state, (dd_view_i32){&c0, 1});
+		DD_EXPECT(t, df_view_faces_can_show_again(&v.fx->state));
+		df_view_faces_hide(&v.fx->state, false);
+		const df_faces_view_model* restored =
+			df_make_faces_view_model(&v.fx->index, NULL, NULL, never_cancel, NULL, (df_faces_scope){0});
+		DD_EXPECT(t, df_faces_view_model_find_person(restored, df_cs("Alice")) != NULL);
+		df_faces_view_model_release(restored);
+	}
 
 	df_array now_bytes;
 	df_array_init(&now_bytes, sizeof(uint8_t));
@@ -4549,9 +4593,122 @@ static void should_reject_hide_and_reassign_unmatched_file_metadata_face_region(
 	df_array_free(&original_bytes);
 	df_array_free(&now_bytes);
 
+	// The eighth file name fills the first allocation; its reassignment adds a ninth group.
+	df_metadata_edits_init(&storage->edits);
+	storage->edits.has_faces = true;
+	storage->edits.faces.orientation = DD_ORIENTATION_TOP_LEFT;
+	for (int i = 0; i < 7; ++i)
+	{
+		snprintf(e.name, sizeof e.name, "Person %d", i);
+		e.area = (df_rectd){0.02 + 0.13 * i, 0.7, 0.08, 0.1};
+		(void)df_array_append(&storage->edits.faces.edits, dd_view_of(&e, sizeof e));
+	}
+	DD_EXPECT(t, write_picture_names(path, &storage->edits));
+	df_metadata_edits_free(&storage->edits);
+	load_item_for_test(&v.fx->index, path);
+	df_face_book* book = &v.fx->index.faces->book;
+	const df_face_ref ref = {.path = df_intern(path), .box = e.area};
+	const uint32_t other = df_face_book_create(book, df_cs("Zoe"));
+	DD_EXPECT(t, edit_faces(book, (df_face_ref_view){&ref, 1}, DF_FACE_ACTION_ASSIGN, other));
+	const df_faces_view_model* reassigned =
+		df_make_faces_view_model(&v.fx->index, NULL, NULL, never_cancel, NULL, (df_faces_scope){0});
+	DD_EXPECT(t, reassigned != NULL && reassigned->people.count == 8 &&
+	                 df_faces_view_model_find_person(reassigned, df_cs("Zoe")) != NULL &&
+	                 df_faces_view_model_find_person(reassigned, df_cs("Person 6")) == NULL);
+	df_faces_view_model_release(reassigned);
 	faces_view_fixture_free(&v);
 	recognition_fixture_free(&f);
 	dd_free(t->alloc, storage, sizeof *storage);
+}
+
+// A busy face worker must not leave the panel saying Reading indefinitely.
+static void should_recover_a_refused_face_scan(dd_test* t)
+{
+	df_test_fixture* fx = df_test_fixture_create(t, DF_ASYNC_INLINE);
+	df_face_search* faces = fx->index.faces;
+	sys_atomic_store_u32(&fx->index.cache_items_loaded, 1u);
+	sys_atomic_store_u32(&fx->index.folders_indexed, 1u);
+	df_face_search_configure(faces, true, false, false);
+	df_face_search_loaded(faces);
+	df_async_refuse_queue_for_tests(DF_QUEUE_FACES, true);
+	df_face_search_start_scan(faces);
+	const uint64_t due = df_face_search_progress(faces).retry_at_ms;
+	DD_EXPECT(t, due != 0 && !df_face_search_is_scanning(faces));
+	df_face_search_retry_due(faces, due - 1);
+	DD_EXPECT(t, df_face_search_progress(faces).retry_at_ms == due);
+	df_face_search_retry_due(faces, due);
+	df_async_refuse_queue_for_tests(DF_QUEUE_FACES, false);
+	df_face_search_retry_due(faces, due + 10000);
+	DD_EXPECT(t, df_face_search_progress(faces).schedule_failed && df_face_search_is_enabled(faces));
+	df_view_faces_update_status(&fx->state);
+	DD_EXPECT(t, df_text_ieq(df_view_faces_status(), df_tt(DF_T_RESULT_FAILED)));
+	df_async_defer_queue_for_tests(DF_QUEUE_FACES, true);
+	df_face_search_start_scan(faces);
+	DD_EXPECT(t, df_face_search_is_scanning(faces) && !df_face_search_progress(faces).schedule_failed);
+	df_async_defer_queue_for_tests(DF_QUEUE_FACES, false);
+	(void)df_async_drain(64);
+
+	df_async_refuse_queue_for_tests(DF_QUEUE_FACES, true);
+	df_face_search_start_scan(faces);
+	df_async_refuse_queue_for_tests(DF_QUEUE_FACES, false);
+	const uint64_t next = df_face_search_progress(faces).retry_at_ms;
+	DD_EXPECT(t, next != 0);
+	df_async_defer_queue_for_tests(DF_QUEUE_FACES, true);
+	df_face_search_retry_due(faces, next);
+	DD_EXPECT(t, df_face_search_is_scanning(faces) && df_face_search_progress(faces).retry_at_ms == 0);
+	df_async_defer_queue_for_tests(DF_QUEUE_FACES, false);
+	(void)df_async_drain(64);
+
+	df_async_refuse_queue_for_tests(DF_QUEUE_FACES, true);
+	df_face_search_start_scan(faces);
+	df_async_refuse_queue_for_tests(DF_QUEUE_FACES, false);
+	const uint64_t pending = df_face_search_progress(faces).retry_at_ms;
+	df_face_search_pause(faces, true);
+	df_face_search_retry_due(faces, pending);
+	DD_EXPECT(t, pending != 0 && df_face_search_progress(faces).retry_at_ms == pending);
+	df_face_search_turn_off(faces);
+	df_face_search_retry_due(faces, pending);
+	DD_EXPECT(t, df_face_search_progress(faces).retry_at_ms == 0 && !df_face_search_is_scanning(faces));
+	df_test_fixture_destroy(fx);
+}
+
+typedef struct scan_start_result
+{
+	int calls;
+	bool started;
+} scan_start_result;
+
+static void record_scan_start(void* ctx, bool ok)
+{
+	scan_start_result* result = ctx;
+	++result->calls;
+	result->started = ok;
+}
+
+// Changing the media selection must neither resume a paused scan nor report a refused restart as enabled.
+static void should_keep_face_scanning_paused(dd_test* t)
+{
+	df_test_fixture* fx = df_test_fixture_create(t, DF_ASYNC_INLINE);
+	df_settings* settings = df_setting();
+	const bool photos = settings->faces.photos;
+	const bool videos = settings->faces.videos;
+	const bool paused = settings->faces.paused;
+	df_face_search_configure(fx->index.faces, true, true, true);
+	scan_start_result result = {0};
+	df_turn_on_face_search(&fx->state, true, false, record_scan_start, &result);
+	DD_EXPECT(t, result.calls == 1 && result.started && settings->faces.photos && !settings->faces.videos);
+	DD_EXPECT(t, settings->faces.paused && df_face_search_is_paused(fx->index.faces));
+	df_face_search_configure(fx->index.faces, true, true, true);
+	settings->faces.videos = true;
+	df_async_refuse_queue_for_tests(DF_QUEUE_DATABASE, true);
+	df_turn_on_face_search(&fx->state, true, false, record_scan_start, &result);
+	df_async_refuse_queue_for_tests(DF_QUEUE_DATABASE, false);
+	DD_EXPECT(t, result.calls == 2 && !result.started && !df_face_search_is_enabled(fx->index.faces));
+	DD_EXPECT(t, !settings->faces.photos && !settings->faces.videos && !settings->faces.paused);
+	settings->faces.photos = photos;
+	settings->faces.videos = videos;
+	settings->faces.paused = paused;
+	df_test_fixture_destroy(fx);
 }
 
 static bool face_term_matches(dd_string query, dd_string folder, dd_string name)
@@ -4824,6 +4981,8 @@ static const dd_test_case faces_2_cases[] = {
      should_mark_where_a_video_shows_the_faces_a_search_found},
 	{"Should leave faces marked not a face out of every count of faces",
      should_leave_faces_marked_not_a_face_out_of_every_count_of_faces},
+	{"Should keep face scanning paused when narrowing the scan", should_keep_face_scanning_paused},
+	{"Should recover a refused face scan", should_recover_a_refused_face_scan},
 	{"Should reject hide and reassign an unmatched file metadata face region",
      should_reject_hide_and_reassign_unmatched_file_metadata_face_region},
 	{"Should offer only clear face matches using positive and negative evidence",

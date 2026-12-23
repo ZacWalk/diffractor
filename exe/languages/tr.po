@@ -3741,8 +3741,8 @@ msgstr "{} işlendi."
 msgid "Rendering was canceled. Nothing was written."
 msgstr "İşleme iptal edildi. Hiçbir şey yazılmadı."
 
-msgid "YouTube Short: upright, three minutes at most"
-msgstr "YouTube Short: dikey, en fazla üç dakika"
+msgid "YouTube Short (9:16, max 3 min)"
+msgstr "YouTube Short (9:16, en çok 3 dk.)"
 
 msgid "Its items run {}, so it fades out at three minutes."
 msgstr "Öğeleri {} sürüyor, bu yüzden üç dakikada kararak biter."
@@ -4349,11 +4349,11 @@ msgstr "Bu fotoğrafta yüz bulunamadı."
 msgid "This picture has more than one face. Point at the one to name."
 msgstr "Bu fotoğrafta birden fazla yüz var. Ad vermek istediğiniz yüzün üzerine gelin."
 
-msgid "The faces found in {} will be removed and face search turned off. Names in your files are kept."
-msgstr "{} içinde bulunan yüzler kaldırılacak ve yüz arama kapatılacak. Dosyalarınızdaki adlar korunur."
+msgid "Face search could not start and is now off."
+msgstr "Yüz arama başlatılamadı ve şu anda kapalı."
 
-msgid "The faces found in your pictures will be removed and face search turned off. Names in your files are kept."
-msgstr "Resimlerinizde bulunan yüzler kaldırılacak ve yüz arama kapatılacak. Dosyalarınızdaki adlar korunur."
+msgid "Face search will turn off and its results for all photos and videos will be deleted. Names in your files are kept."
+msgstr "Yüz arama kapatılacak ve tüm fotoğraf ve videolardaki yüz arama sonuçları silinecek. Dosyalarınızdaki adlar korunacak."
 
 msgid "1 face"
 msgid_plural "{count} faces"
@@ -4605,6 +4605,11 @@ msgid_plural "{count} hours"
 msgstr[0] "1 saat"
 msgstr[1] "{count} saat"
 
+msgid "{count} item selected"
+msgid_plural "{count} items selected"
+msgstr[0] "{count} öğe seçildi"
+msgstr[1] "{count} öğe seçildi"
+
 msgid "1 face selected"
 msgid_plural "{count} faces selected"
 msgstr[0] "1 yüz seçildi"
@@ -4806,3 +4811,42 @@ msgstr "Eşleşen uygulama veya araç yok."
 
 msgid "The copy or move was canceled."
 msgstr "Kopyalama veya taşıma işlemi iptal edildi."
+
+msgid "Drives"
+msgstr "Sürücüler"
+
+msgid "Ratings"
+msgstr "Derecelendirmeler"
+
+msgid "Labels"
+msgstr "Etiketler"
+
+msgid "Search folders or enter a path"
+msgstr "Klasör ara veya yol gir"
+
+msgid "Search apps and tools"
+msgstr "Uygulama ve araç ara"
+
+msgid "Copy to"
+msgstr "Şuraya kopyala"
+
+msgid "Move to"
+msgstr "Şuraya taşı"
+
+msgid "Conflict - skipped"
+msgstr "Çakışma - atlandı"
+
+msgid "Run applies all planned actions, not just selected rows."
+msgstr "Çalıştır, yalnızca seçili satırları değil planlanan tüm işlemleri uygular."
+
+msgid "Import history does not check that the destination still exists."
+msgstr "İçe aktarma geçmişi hedefin hâlâ var olup olmadığını kontrol etmez."
+
+msgid "Scan incomplete. Could not list '{}'. Check the folder and analyze again."
+msgstr "Tarama tamamlanmadı. '{}' listelenemedi. Klasörü kontrol edip yeniden analiz edin."
+
+msgid "Could not safely undo the sidecar copy. Check '{}'."
+msgstr "Yardımcı dosyanın kopyalanması güvenli şekilde geri alınamadı. '{}' konumunu kontrol edin."
+
+msgid "File moved. Could not remove the original sidecar '{}'."
+msgstr "Dosya taşındı. Orijinal yardımcı dosya '{}' kaldırılamadı."

@@ -7,8 +7,8 @@
 
 // Purpose: Fullscreen media viewing and playback, and the secondary-screen presentation view. A
 // photo, a video, a running Commodore 64 or a comparison has the screen, with the compact selection
-// panel floating over it; anything else - a monitor, the visualizer, a collage, a cartridge, a
-// folder - is the items view's stack of panels, centred. The same presentation without the panel is
+// panel floating over it. Audio monitors share the video overlay. A collage, a cartridge or a
+// folder uses a centred stack of panels. The same presentation without the panel is
 // what the window shows on another screen, with a caption under a picture there where the user asks
 // for one.
 
@@ -26,9 +26,7 @@ extern "C"
 
 enum
 {
-	/* The widest fullscreen's stack of panels grows, in dips: wide enough for a monitor's three
-	   voices and a tracker's channels side by side, and no wider than a line is comfortably read
-	   across. */
+	/* Reading width for details and non-audio panels. Audio monitors fill the remaining client area. */
 	DF_MEDIA_STACK_MAX_WIDTH = 1120,
 	/* The tallest a description grows in fullscreen's stack, in dips, before its panel clips it. */
 	DF_STACK_DESCRIPTION_MAX_HEIGHT = 240
@@ -62,6 +60,7 @@ void df_view_media_video_frame_changed(const struct df_display_state* display, b
 void df_view_media_c64_frame_changed(const df_view_state* state);
 bool df_view_presentation_close_at(df_pointd* out_at);
 void df_media_view_stack_bounds_for_tests(ld_rectf* out_monitor, ld_rectf* out_props);
+ld_rect df_media_view_sid_bounds_for_tests(void);
 /* Fullscreen's photo viewer and the info row under it, in dips. */
 void df_media_view_picture_bounds_for_tests(ld_rectf* out_viewer, ld_rectf* out_row);
 /* The other screen's picture viewer, in dips. */

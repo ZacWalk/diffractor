@@ -152,6 +152,8 @@ void df_av_visualizer_clear(df_av_visualizer* self)
 	self->head = 0;
 	self->count = 0;
 	memset(&self->current, 0, sizeof(self->current));
+	memset(&self->target, 0, sizeof(self->target));
+	memset(self->levels, 0, sizeof self->levels);
 	self->last_step_time = 0.0;
 	self->has_stepped = false;
 }
@@ -174,7 +176,7 @@ size_t df_av_visualizer_update(df_av_visualizer* self, dd_view_i16 stereo, int32
 	{
 		df_av_visualizer_frame frame;
 		memset(&frame, 0, sizeof(frame));
-		frame.time = time + (double)consumed / (double)sample_rate;
+		frame.time = time + ((double)consumed + DF_AV_FFT_BUFFER_SIZE / 2.0) / (double)sample_rate;
 
 		for (size_t ch = 0; ch < 2; ++ch)
 		{
@@ -225,7 +227,7 @@ bool df_av_visualizer_step(df_av_visualizer* self, double time)
 	ensure_frequency_scale();
 
 	double dt = 0.016;
-	if (self->has_stepped && time > self->last_step_time)
+	if (self->has_stepped)
 	{
 		dt = df_clamp_f64(time - self->last_step_time, 0.0, 0.25);
 	}
@@ -236,34 +238,38 @@ bool df_av_visualizer_step(df_av_visualizer* self, double time)
 	memset(&target, 0, sizeof(target));
 	bool have_target = false;
 
-	/* Consume queued frames up to time (and preserve transients from any frames queued
-	   ahead if none are strictly <= time yet). */
+	/* Decode runs ahead of the speakers. Keep future windows queued even on a second paint. */
 	while (self->count > 0)
 	{
 		const df_av_visualizer_frame* front = &self->queue[self->head];
-		if (front->time > time && have_target)
+		if (front->time > time)
 		{
 			break;
 		}
-		for (size_t ch = 0; ch < 2; ++ch)
+		/* Preserve short transients between paints, not peaks from before a UI stall. */
+		if (!have_target || time - self->target.time > 0.050)
 		{
-			for (size_t b = 0; b < DF_AV_VISUALIZER_BAR_COUNT; ++b)
+			target = *front;
+		}
+		else
+		{
+			for (size_t ch = 0; ch < 2; ++ch)
 			{
-				if (front->data[ch][b] > target.data[ch][b])
+				for (size_t b = 0; b < DF_AV_VISUALIZER_BAR_COUNT; ++b)
 				{
-					target.data[ch][b] = front->data[ch][b];
+					target.data[ch][b] = df_max_i32(target.data[ch][b], front->data[ch][b]);
 				}
 			}
 		}
+		self->target = *front;
 		have_target = true;
-		if (front->time > time)
-		{
-			self->head = (self->head + 1) % DF_AV_VISUALIZER_QUEUE_CAP;
-			--self->count;
-			break;
-		}
 		self->head = (self->head + 1) % DF_AV_VISUALIZER_QUEUE_CAP;
 		--self->count;
+	}
+
+	if (!have_target && self->count != 0 && time - self->target.time <= 0.050)
+	{
+		target = self->target;
 	}
 
 	/* Exponential attack/decay independent of refresh rate. */
@@ -275,15 +281,13 @@ bool df_av_visualizer_step(df_av_visualizer* self, double time)
 	{
 		for (size_t b = 0; b < DF_AV_VISUALIZER_BAR_COUNT; ++b)
 		{
-			const double cur = (double)self->current.data[ch][b];
+			const double cur = self->levels[ch][b];
 			const double tgt = (double)target.data[ch][b];
 			const double alpha = tgt > cur ? attack_alpha : decay_alpha;
-			const int32_t next = df_clamp_i32((int32_t)llround(cur + (tgt - cur) * alpha), 0, 1000);
+			self->levels[ch][b] = cur + (tgt - cur) * alpha;
+			const int32_t next = df_clamp_i32((int32_t)llround(self->levels[ch][b]), 0, 1000);
+			any_active = any_active || self->current.data[ch][b] != 0 || next > 0;
 			self->current.data[ch][b] = next;
-			if (next > 0)
-			{
-				any_active = true;
-			}
 		}
 	}
 

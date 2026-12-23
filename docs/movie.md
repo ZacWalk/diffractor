@@ -25,7 +25,7 @@ timeline left behind, including edits that were saved and a project that was ope
 Movie answers to the selection the timeline it replaced was built from.
 
 Leaving Movie settles unsaved edits. When the timeline has changed since it was built, opened or saved, Close, Items and
-Escape offer to save the project, to throw the timeline away, or to cancel. An edited timeline that has had every item
+Escape offer to save the project, to discard the timeline with Close without saving, or to cancel. An edited timeline that has had every item
 removed is still unsaved work; a pristine empty timeline is not. Saving writes a valid project, including one with no
 items, and leaves once the project is written; throwing the timeline away empties it; Cancel stays with the draft and
 its undo history. A cancelled or failed save never counts as permission to discard the timeline. A running render is
@@ -36,8 +36,10 @@ handle pressed and released in place, or a slider dragged back to where it began
 a clip's measured length and size is not an edit either, and nor is Movie hearing whether a clip opens quietly.
 
 Project Open, Save and Relink perform file access on workers. Save writes a sibling temporary file and replaces the
-destination only after the complete project has been written. Edits made while a save is running, including an Undo,
-remain marked as unsaved. Saving does not wait for a running render.
+destination only after the complete project has been written. It refuses the name of a source clip or its sound file.
+Edits made while a save is running, including an Undo, remain marked as unsaved. Saving does not wait for a running
+render. Open keeps the current timeline and undo history until the replacement is ready, even after Close without
+saving. If you make further unsaved edits while the file opens, Movie asks again before replacing them.
 
 ## 3. View and timeline
 
@@ -66,7 +68,8 @@ scrubber returns to where it was pressed, and Movie stays open.
 The keys move along the timeline as along any list. Left and Right step a clip - while the movie plays, the transport's
 skip - Page Up and Page Down a strip's width of clips, and Home and End to either end; Shift takes in the clips from the
 anchor and Ctrl with Shift adds them, Ctrl moves the focus alone, and Ctrl+Space puts the focused clip in the selection
-or takes it out. Space plays, as it does media everywhere.
+or takes it out. Space plays, as it does media everywhere. Delete removes the selected items. Ctrl+Z undoes the last
+edit, including all the files added in one drop.
 
 Files dropped on the timeline insert at the displayed boundary; files dropped elsewhere append. While files dragged from
 another application are over the strip, the boundary they would insert at is drawn, as it is for a block dragged within
@@ -81,8 +84,10 @@ typing in another item's text starts a step of its own.
 
 The preview and renderer use the same timeline timing and composition decision. Frames are fitted into the movie's
 frame, never stretched or cropped, and unused canvas area is black, or in a Short the picture's own
-[backdrop](#youtube-shorts). Every source is used upright: a photo's Exif orientation and a video's rotation are applied
-where its frame is made, so the strip, preview, output dimensions and rendered file agree. A crossfade holds both
+[backdrop](#youtube-shorts). Transparent parts of a photo show the black canvas or the Short's backdrop. Hidden
+colours do not contribute to the blur. Every source is used upright: a photo's Exif orientation and a video's
+rotation are applied where its frame is made, so the strip, preview, output dimensions and rendered file agree.
+A crossfade holds both
 contributing items and mixes them with the same weights it gives their sound, except where [Sound](#sound) keeps one up.
 
 The movie transport provides previous item, play/pause, next item, elapsed time, total time and a whole-movie scrubber.
@@ -93,8 +98,9 @@ they reach. An item is the one playing from its own start, so during a crossfade
 from. Starting movie playback or clip playback stops the other, and a clip whose source cannot be opened stops the clip
 player rather than leaving it playing a still picture.
 
-The panel's description adds how many lines of an opened project could not be read and how many clips have lost their
-source. Its Movie section offers YouTube Short, which makes the movie a [Short](#youtube-shorts) and is undone as any
+The panel shows instructions while the timeline is empty. Once it has items, the panel makes room for editing, keeping
+warnings about unreadable project lines and missing sources. Its Movie section offers YouTube Short (9:16, up to three
+minutes), which makes the movie a [Short](#youtube-shorts) and is undone as any
 edit is, and states the output: the derived dimensions, frame rate, length and approximate size, and for a Short whether
 it fades out at three minutes or ends where its tune starts again. The focused item's section names it, gives its place
 in the movie, where it starts and the shape it is drawn in, and offers what that kind of item has:
@@ -107,11 +113,12 @@ in the movie, where it starts and the shape it is drawn in, and offers what that
 - A text screen: how long it shows, and its words.
 - Every clip: its caption.
 
-Lengths are shown and typed in seconds, to a tenth, from 0.1 to 60.0; a decimal comma reads as the point. A length shown
+Drag the slider or type a length in the box beside it, in seconds from 0.1 to 60.0. Use a decimal point. A length shown
 rounded, such as a project's 4.25 s, keeps its exact value until the user changes it. A text box takes several lines,
 and Return starts a new one. What is typed is the document's at once, so the strip and the preview show it as it is
 typed: the preview parks on the item, a screen as the movie shows it and a clip with its caption. The controls always
-show the document's values, including after Undo, Open or a change of focus.
+show the document's values, including after Undo, Open or a change of focus. After adding, moving or removing items
+or undoing an edit, the preview and panel follow the focused item.
 
 Pressing a trim handle stops playback. The out-point preview shows the last retained frame, one of the clip's own frames
 before the out point. While a handle is dragged the preview follows it, and once the pointer rests the preview shows the

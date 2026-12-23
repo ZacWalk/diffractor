@@ -17,7 +17,8 @@ picture's edges and an axis that fits stays centered.
 ## Magnified States
 
 - **Inspect zoom** starts on a press over a fitted photo. It shows at 100%, or twice Fit if Fit is already at
-  least 100%. Drag to look around; release after dragging, press Escape, or lose capture to return to Fit.
+  least 100%. Drag to look around. Each edge comes into view before the pointer reaches that side of the
+  window, even when the press started in a smaller preview. Release after dragging, press Escape, or lose capture to return to Fit.
   A click without dragging or Space during inspection keeps the magnification.
 - **Zoom mode** keeps the magnification after the gesture. Click the magnified photo, press `Z` or Escape, or
   choose Fit to leave it. `Z` also enters zoom from Fit.
@@ -31,7 +32,7 @@ target or effect is not visible are suppressed.
 Each pane fits its own picture at Fit. When magnified, the panes share a scale and match the center in normalized
 source coordinates, not in pixels. The navigator is hidden in comparisons.
 
-In Items, the divider appears only when the pointer is in the gap between two fitted photos. Hold the left button
+In Items, a three-dot divider separates two fitted photos. Its grab area extends just beyond the gap. Hold the left button
 there to fit both photos to the whole client and drag the split to compare them. Releasing the button or pressing
 Escape brings back the two panes and the item list without changing the selection or zoom.
 

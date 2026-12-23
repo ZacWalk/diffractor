@@ -212,6 +212,8 @@ typedef struct df_import_result
 	df_array moved;   /* df_import_path_move */
 	uint32_t refused;
 	uint32_t dates_unset;
+	uint32_t sidecars_left;
+	dd_string retained_sidecar;
 	df_array failures; /* df_import_failure */
 } df_import_result;
 
@@ -314,7 +316,8 @@ typedef enum df_sync_action
 	DF_SYNC_COPY_LOCAL,
 	DF_SYNC_COPY_REMOTE,
 	DF_SYNC_DELETE_LOCAL,
-	DF_SYNC_DELETE_REMOTE
+	DF_SYNC_DELETE_REMOTE,
+	DF_SYNC_CONFLICT
 } df_sync_action;
 
 df_sync_action df_calc_sync_action(bool local_exists, bool remote_exists, int64_t local_modified,
@@ -355,7 +358,8 @@ typedef enum df_sync_invalid_reason
 
 typedef struct df_sync_analysis_result
 {
-	df_array groups; /* df_sync_analysis_group */
+	df_array groups;      /* df_sync_analysis_group */
+	df_array local_roots; /* dd_string, all possible counterparts for a remote deletion */
 	bool valid;
 	df_sync_invalid_reason reason;
 	dd_string invalid_folder; /* interned */
@@ -412,6 +416,7 @@ dd_status df_snapshot_convert_sources(const df_item_set* items, df_array* out_so
 typedef struct df_convert_item_plan
 {
 	df_convert_source source;
+	sys_file_info source_fi;
 	dd_string destination; /* interned */
 	bool collides;
 	sys_file_info destination_fi;

@@ -706,46 +706,56 @@ def window_lifetimes_session(exe, root, check):
               "turning the filter off restores the unfiltered totals")
 
         call("select", names=["photo.png"])
-        call("resize_window", width=1250, height=875)
+        call("window", width=1000, height=700)
         settle()
         sized = call("list_windows")["windows"][0]
-        opening = status_command("menu_open_status")["label"]
+        opening = status_command("menu_open_status")
         grouping = status_command("menu_group_toolbar")
         x, _, width, _ = grouping["bounds"]
-        check(width > 0 and x + width < sized["width"] and opening == "Open",
-              f"a narrow Items bar shortens Open and keeps Group/Sort inside the window "
-              f"({opening!r}, {grouping['bounds']}, window {sized['width']})")
+        check(width > grouping["bounds"][3] + 2 and x + width < sized["width"] and
+              opening["bounds"][2] <= opening["bounds"][3] + 2,
+              f"a narrow Items bar compacts Open to an icon and keeps Group/Sort inside the window "
+              f"({opening['bounds']}, {grouping['bounds']}, window {sized['width']})")
         for command, entry in (("menu_tools", "tool_edit"), ("playback_menu", "playback_volume50")):
             job = click_control(status_command(command))
             check(any(c.get("command") == entry for c in call("ui_controls", scope="menu")["controls"]),
                   f"the compact {command} button opens its menu")
             call("menu_respond", cancel=True)
             wait_click(job)
-        call("resize_window", width=1060, height=875)
+        call("window", width=850, height=700)
         settle()
         sized = call("list_windows")["windows"][0]
         grouping = status_command("menu_group_toolbar")
         x, _, width, _ = grouping["bounds"]
-        check(width > 0 and x + width < sized["width"] and not grouping["label"].startswith("Grouped by"),
-              f"the compact grouping label fits at {sized['width']} px ({grouping['label']}, {grouping['bounds']})")
-        call("resize_window", width=1600, height=1000)
+        check(width > 0 and width <= grouping["bounds"][3] + 2 and x + width < sized["width"],
+              f"the compact grouping button fits as an icon at {sized['width']} px "
+              f"({grouping['label']}, {grouping['bounds']})")
+        call("window", width=1600, height=1000)
         settle()
         fullscreen = gallery_control("Fullscreen", "button")
         star = gallery_control("Rate as 3 stars", "button")
         open_button = gallery_control("Open", "button")
-        photo_right = fullscreen["bounds"][0] + fullscreen["bounds"][2]
-        check(fullscreen["bounds"][1] + fullscreen["bounds"][3] <= star["bounds"][1]
-              and star["bounds"][0] < open_button["bounds"][0]
-              and open_button["bounds"][0] + open_button["bounds"][2] <= photo_right
-              and star["bounds"][1] == open_button["bounds"][1],
-              "grading and file actions share one row in the selection panel, under its title")
+        tools_button = gallery_control("Tools", "button")
+        panel_right = max(c["bounds"][0] + c["bounds"][2] for c in (star, tools_button))
+        # A hosted desktop can cap the requested width, wrapping the file actions as a group.
+        wrapped = call("window")["width"] < 1600 and open_button["bounds"][1] >= star["bounds"][1] + star["bounds"][3]
+        check(fullscreen["bounds"][1] == star["bounds"][1]
+              and fullscreen["bounds"][0] + fullscreen["bounds"][2] <= star["bounds"][0]
+              and (wrapped or (star["bounds"][1] == open_button["bounds"][1]
+                               and star["bounds"][0] + star["bounds"][2] <= open_button["bounds"][0]))
+              and open_button["bounds"][1] == tools_button["bounds"][1]
+              and open_button["bounds"][0] + open_button["bounds"][2] <= tools_button["bounds"][0],
+              f"viewing, grading and file actions share the title row when they fit "
+              f"(fullscreen={fullscreen['bounds']}, star={star['bounds']}, open={open_button['bounds']})")
         detail_controls = call("ui_controls", scope="view", contains="Hide verbose metadata")["controls"]
         if any(c["kind"] == "link" and c["label"] == "Hide verbose metadata" for c in detail_controls):
             call("command_run", command="verbose_metadata")
             settle()
         verbose = gallery_control("Show verbose metadata", "link")
         verbose_center = verbose["bounds"][0] + verbose["bounds"][2] / 2
-        check(verbose_center < photo_right, "the metadata link stays with the preview")
+        panel_left = min(c["bounds"][0] for c in (fullscreen, open_button))
+        check(panel_left <= verbose_center <= panel_right,
+              f"the metadata link stays with the preview ({verbose['bounds']}, right={panel_right})")
         rate_label = gallery_control("Rate or Label", "button")
         job = click_control(rate_label)
         check(any(c.get("command") == "rate_none" for c in call("ui_controls", scope="menu")["controls"]),
@@ -762,7 +772,7 @@ def window_lifetimes_session(exe, root, check):
         verbose_nodes = call("snapshot", view="items")["nodes"]
         names = [n["name"] for n in verbose_nodes]
         prop = next((n for n in verbose_nodes if n["role"] == "tree_item" and
-                     n["name"].startswith("exif:DateTimeOriginal: 2019-07-03")), None)
+                     n["name"] == "exif:DateTimeOriginal" and n.get("text", "").startswith("2019-07-03")), None)
         check(prop is not None and "Raw data" not in names,
               "the XMP block opens to its parsed properties instead of a duplicate raw packet")
         panel_names = names[names.index("Metadata"):] if "Metadata" in names else []
@@ -776,10 +786,16 @@ def window_lifetimes_session(exe, root, check):
             call("act", view="items", id=ifd["id"], key=ifd["key"], action="expand")
             exif_nodes = call("snapshot", view="items")["nodes"]
             check(any(n["role"] == "tree_item" and n["name"] == "XMLPacket" for n in exif_nodes) and
-                  any(n["role"] == "tree_item" and n["name"].startswith("exif:DateTimeOriginal: 2012-01-02")
+                  any(n["role"] == "tree_item" and n["name"] == "exif:DateTimeOriginal" and
+                      n.get("text", "").startswith("2012-01-02")
                       for n in exif_nodes), "the EXIF XMLPacket expands into its own properties")
         call("select", names=["sound.wav"])
         settle()
+        # The audio monitor can push the tree below the pane's snapshot viewport.
+        if gallery_control("Hide verbose metadata", "link").get("scrolled_away"):
+            window = call("list_windows")["windows"][0]
+            call("ui_input", steps=f"point at {verbose_center / window['width']} 0.69\nwheel down 12")
+            settle()
         streams = call("snapshot", view="items")["nodes"]
         audio = next((n for n in streams if n["role"] == "tree_item" and
                       n["name"].casefold().startswith("#0 audio")), None)
@@ -790,8 +806,8 @@ def window_lifetimes_session(exe, root, check):
         if audio:
             call("act", view="items", id=audio["id"], key=audio["key"], action="expand")
             rows = call("snapshot", view="items")["nodes"]
-            facts = [n["name"] for n in rows if n["role"] == "tree_item" and n.get("value") == 2]
-            check(any(name.lower().startswith("codec: pcm") for name in facts),
+            facts = [(n["name"], n.get("text", "")) for n in rows if n["role"] == "tree_item" and n.get("value") == 2]
+            check(any(name.lower() == "codec" and value.lower().startswith("pcm") for name, value in facts),
                   f"expanding the WAV stream shows its actual codec ({facts})")
         call("select", names=["photo.png"])
         settle()
@@ -1055,7 +1071,18 @@ def window_lifetimes_session(exe, root, check):
             if active or time.monotonic() >= deadline:
                 break
             time.sleep(0.1)
-        check(active, f"fullscreen draws the active stereo spectrum ({spectrum})")
+        has_audio = active
+        if not active:
+            options = next(n for n in call("snapshot", view="media")["nodes"] if n.get("name") == "Playback Options")
+            call("act", view="media", id=options["id"], action="press")
+            rows = call("ui_controls", scope="menu")["controls"]
+            call("menu_respond", cancel=True)
+            check(any(r.get("command") == "playback_repeat_none" for r in rows), "Playback Options exposes repeat choices")
+            has_audio = any(r.get("command") == "menu_playback" for r in rows)
+        if has_audio:
+            check(active, f"fullscreen draws the active stereo spectrum ({spectrum})")
+        else:
+            check(spectrum == "32 bars, peak 0", f"silent spectrum without an audio endpoint ({spectrum})")
         call("ui_input", steps="key space")
         paused = playback_state(False)
         check(paused.get("playing") is False, f"Space pauses the selected sound in fullscreen ({paused})")
@@ -1094,6 +1121,8 @@ def window_lifetimes_session(exe, root, check):
         window = call("list_windows")["windows"][0]
         automatic = "Decided by each file's name"
         assert [c.get("text") for c in library_types()[:2]] == [automatic, automatic], "two library rows are visible"
+        assert call("search", query="nested.png")["total"] == 1
+        call("ui_act", id="panel/check/Include subfolders", action="press")
         for row, count in ((1, 2), (0, 1)):
             x, y, width, height = library_types()[row]["bounds"]
             point = f"point at {(x + width / 2) / window['width']} {(y + height / 2) / window['height']}"
@@ -1102,6 +1131,11 @@ def window_lifetimes_session(exe, root, check):
             call("ui_input", steps="key down\n" * count + "key enter")
         call("command_run", command="options_save")
         settle()
+        deadline = time.monotonic() + 15
+        while call("search", query="nested.png")["total"] != 0 and time.monotonic() < deadline:
+            time.sleep(0.1)
+        check(call("search", query="nested.png")["total"] == 0,
+              "saving the collection removes the excluded subfolder from searches without restarting")
         call("command_run", command="options")
         settle()
         choices = [c.get("text") for c in library_types()[:2]]
@@ -1155,6 +1189,39 @@ def screenshot_has_photo_colour(data, expected, across=False, all_rows=False, to
         for offset in range(y * stride + left * channels, y * stride + right * channels, 4 * channels)
     )
     return matches > 30
+
+
+def movie_panel(session, check):
+    # The duration and caption used to share the same unnamed edit, so typing could target the wrong field.
+    def fields():
+        controls = session.call("ui_controls", {"scope": "panel"})["structuredContent"]["controls"]
+        return {c["id"]: c.get("text", "") for c in controls if c["kind"] == "edit"}
+
+    session.call("select", {"names": ["beach.png"]})
+    opened = session.call("command_run", {"command": "tool_movie"})
+    if opened.get("isError"):
+        check(False, f"Movie opens with a photo selected ({text_of(opened)})")
+        return
+    session.call("wait_until_idle", {"timeout_s": 30})
+    session.call("command_run", {"command": "tool_movie_add_text"})
+    duration = "panel/edit/Shown for (seconds)"
+    text = "panel/edit/Text"
+    for target, value in [(text, "Summer trip"), (duration, "7.3")]:
+        result = session.call("ui_act", {"id": target, "action": "type", "text": value})
+        check(not result.get("isError"), f"Movie accepts input in {target}")
+    session.call("ui_input", {"steps": "key enter"})
+    session.call("ui_act", {"id": "view/content/movie", "action": "key", "key": "home"})
+    check(fields().get(text) == "", "Home shows the photo's empty caption, not the title")
+    session.call("ui_act", {"id": "view/content/movie", "action": "key", "key": "end"})
+    edited = fields()
+    check(edited.get(duration) == "7.3" and edited.get(text) == "Summer trip",
+          f"Movie keeps duration and words separate after changing focus ({edited})")
+    session.call("command_run", {"command": "view_close"})
+    session.call("dialog_respond", {"cancel": True})
+    check(session.call("ui_state")["structuredContent"].get("view") == "movie" and fields() == edited,
+          "cancelling Close keeps the edited Movie timeline")
+    session.call("command_run", {"command": "view_close"})
+    session.call("dialog_respond", {"button": "Close without saving"})
 
 
 def main(exe):
@@ -1269,7 +1336,7 @@ def main(exe):
             session.call("window", {"width": 1600, "height": 950})
             toolbar = title_layout()
             wide = session.call("window")["structuredContent"]
-            scale = wide["width"] / 1600
+            scale = toolbar["browse_back"][2] / 32
 
             def next_to(left, right, gap=8):
                 return bool(left and right and 0 <= right[0] - (left[0] + left[2]) <= round(gap * scale) + 1)
@@ -1283,17 +1350,20 @@ def main(exe):
                   next_to(toolbar.get("faces"), toolbar.get("menu_main"), 4) and
                   next_to(toolbar.get("browse_back"), toolbar.get("browse_forward"), 4),
                   "wide Items keeps contiguous history and destination buttons")
-            session.call("window", {"width": 880, "height": 690})
+            session.call("window", {"width": 750, "height": 690})
             narrow = title_layout()
             address = narrow.get("title/edit/address")
-            check(address and address[2] >= 120 * scale and next_to(address, narrow.get("menu_main")) and
+            check(address and address[2] >= 120 * scale and "explore" in narrow and
                   "browse_back" in narrow and "exit" in narrow and "faces" not in narrow,
-                  f"a narrow Items window keeps a usable address box, Back, the menu and the window buttons ({narrow})")
-            session.call("window", {"width": 660, "height": 690})
+                  f"a narrow Items window drops Faces while keeping Explore, Back, address, menu and window buttons ({narrow})")
+            session.call("window", {"width": 640, "height": 690})
             compact = title_layout()
-            check(next_to(compact.get("browse_back"), compact.get("title/edit/address")) and
-                  "browse_forward" not in compact and "exit" in compact,
-                  f"a smaller window compacts the leading navigation group to Back ({compact})")
+            address = compact.get("title/edit/address")
+            check(address and address[2] >= 120 * scale and
+                  next_to(compact.get("favorite"), compact.get("menu_main"), 4) and
+                  "explore" not in compact and "faces" not in compact and
+                  "browse_previous_folder" not in compact and "browse_back" in compact and "exit" in compact,
+                  f"a smaller window drops the destination and folder-step buttons ({compact})")
             session.call("window", {"width": 1600, "height": 950})
             check(title_layout().get("explore") == toolbar.get("explore") and "explore" in toolbar,
                   "widening Items restores the destination group to its original location")
@@ -1399,6 +1469,8 @@ def main(exe):
             session.call("select", {"names": ["beach.png"]})
             session.call("command_run", {"command": "tool_edit_metadata"})
             titled = session.call("task_set", {"fields": {"Title": "Hiking"}})
+            check("beach.png" in titled.get("structuredContent", {}).get("status", ""),
+                  "the single-item metadata review names its target")
             panel = titled.get("structuredContent", {}).get("panel", {})
             titles = [f.get("text") for f in panel.get("fields", []) if f.get("label") == "Title"]
             ticked = [c.get("text") for c in panel.get("checks", []) if c.get("checked")]
@@ -1468,14 +1540,83 @@ def main(exe):
         large_colour = (17, 103, 213)
         write_large_png(os.path.join(collection, "large.png"), 6144, 4096, large_colour)
         outside = os.path.join(root, "outside")
-        os.makedirs(outside)
+        nested = os.path.join(outside, "nested")
+        os.makedirs(nested)
         writer_stderr_path = os.path.join(root, "writer-stderr.txt")
         writer = Session([exe, "-mcp", f"-profile:{os.path.join(root, 'profile')}", f"-collection:{collection}",
                           "-mcp-allow:write,capture"], writer_stderr_path)
 
         try:
+            writer.call("navigate", {"to": nested})
+            writer.call("wait_until_idle", {"timeout_s": 30})
+            up = writer.call("ui_act", {"id": "title/button/Parent"})
+            idle = writer.call("wait_until_idle", {"timeout_s": 5}).get("structuredContent", {})
+            parent = writer.call("ui_state").get("structuredContent", {})
+            check(not up.get("isError") and idle.get("idle") and
+                  os.path.normcase(os.path.normpath(parent.get("search", ""))) == os.path.normcase(outside) and
+                  [os.path.basename(p) for p in parent.get("selection", [])] == ["nested"],
+                  f"Parent publishes the parent listing, selects the folder left and settles ({parent})")
+
+            # The batch renderer must keep the parsed text and caption alive until the export is finished.
+            photo = os.path.join(nested, "frame.png")
+            write_png(photo, 320, 240)
+            captioned = os.path.join(nested, "preview.dfv")
+            # Different sizes force the renderer to resize a decoded PNG, not just copy its pixels.
+            write_png(os.path.join(nested, "larger.png"), 480, 360)
+            source = b"t 0.5 'Movie smoke test'\nc -1 frame.png 'Still image'\nc -1 larger.png\n"
+            with open(captioned, "wb") as f:
+                f.write(source)
+            parameters = {"projects": captioned, "wait_s": 90}
+            render = writer.call("movie_render", parameters, timeout=120)
+            if sys.platform == "win32" and "this system has no movie encoder" in text_of(render):
+                print("  SKIP  batch movie export: this system has no movie encoder")
+            else:
+                outputs = render.get("structuredContent", {}).get("projects", [])
+                video = os.path.join(nested, "preview.mp4")
+                rendered = not render.get("isError") and [p.get("outcome") for p in outputs] == ["rendered"]
+                check(rendered and os.path.isfile(video),
+                      f"batch Movie renders a text screen followed by a captioned photo ({text_of(render)})")
+                if rendered and os.path.isfile(video):
+                    with open(video, "rb") as f:
+                        movie = f.read()
+                    retry = writer.call("movie_render", parameters, timeout=120)
+                    outputs = retry.get("structuredContent", {}).get("projects", [])
+                    with open(video, "rb") as f:
+                        check(movie[4:8] == b"ftyp" and [p.get("outcome") for p in outputs] == ["skipped"] and
+                              f.read() == movie, "batch Movie writes an MP4 and leaves it unchanged on a second render")
+                with open(captioned, "rb") as f:
+                    check(f.read() == source, "batch Movie leaves the source project unchanged")
+
             writer.call("navigate", {"to": collection})
             writer.call("wait_until_idle", {"timeout_s": 120}, timeout=150)
+
+            movie_panel(writer, check)
+            writer.call("select", {"names": ["walk.png"]})
+            writer.call("command_run", {"command": "tool_locate"})
+            nearby = writer.call("ui_act", {"id": "panel/link/Places from nearby photos", "action": "press"})
+            check(not nearby.get("isError"), f"Locate starts reviewing nearby photos ({text_of(nearby)})")
+            for _ in range(300):
+                review = writer.call("task_state").get("structuredContent", {})
+                status = review.get("status", "")
+                if status == "1 group":
+                    break
+                time.sleep(0.2)
+            else:
+                check(False, f"Locate finds the photo taken five minutes earlier ({status})")
+            groups = review.get("panel", {}).get("checks", [])
+            check(any("Pompei" in c.get("text", "") for c in groups),
+                  f"Locate names the nearby group at the source coordinates ({groups})")
+            writer.call("command_run", {"command": "view_close"})
+
+            writer.call("select", {"names": ["beach.png"]})
+            tags = writer.call("command_run", {"command": "tool_tag"})
+            check(not tags.get("isError") and writer.call("ui_state")["structuredContent"].get("view") == "tags",
+                  "the first opening of the Tags task initializes its controls and vocabulary")
+            writer.call("command_run", {"command": "view_close"})
+            rename = writer.call("command_run", {"command": "tool_rename"})
+            check(not rename.get("isError") and writer.call("ui_state")["structuredContent"].get("dialogs"),
+                  "Rename reads the selected item and opens its dialog")
+            writer.call("dialog_respond", {"cancel": True})
 
             original = writer.call("list_windows")["structuredContent"]["windows"][0]
             writer.call("resize_window", {"width": 1600, "height": 1000})
@@ -1495,6 +1636,15 @@ def main(exe):
             check(reviewed == targets and "2 items" in task["status"],
                   f"Metadata summarizes the two selected edit targets ({task['status']}; {reviewed})")
             title, album = (wide.get(label, {}).get("bounds") for label in ("Title", "Album"))
+            # The task keeps a 360-DIP tools pane even in a wide window. Drag the upper rail
+            # beside the pane's two 8-DIP insets to make room for two 240-DIP cards.
+            if title and album and (title[0] == album[0] or not album[2]):
+                edge = title[0] - 16
+                width = edge + 360
+                writer.call("ui_input", {"steps": f"point at {(edge - 8) / width} 0.25\ndrag at 0.40 0.25"})
+                writer.call("wait_until_idle", {"timeout_s": 60}, timeout=90)
+                wide = metadata_checks()
+                title, album = (wide.get(label, {}).get("bounds") for label in ("Title", "Album"))
             check(title and album and title[0] < album[0] and title[1] == album[1],
                   f"wide Metadata aligns the Title and Album cards side by side ({title}, {album})")
             writer.call("resize_window", {"width": 720, "height": 1000})
@@ -1681,13 +1831,17 @@ def main(exe):
                 writer.call("wait_until_idle", {"timeout_s": 60}, timeout=90)
                 return writer.call("list_windows")["structuredContent"]["windows"][0]
 
-            options_resize(1600)
+            wide_window = options_resize(1600)
             writer.call("command_run", {"command": "options"})
             collection_controls = (("More information about collection", None), ("Other folders", "edit"),
                                    ("Read .nfo metadata", "check"))
             wide = [option_control(*args).get("bounds") for args in collection_controls]
-            check(all(wide) and wide[0][0] < wide[1][0] < wide[2][0],
-                  f"wide Options places the Collection cards in three columns ({wide})")
+            if wide_window["width"] >= 1240:
+                check(all(wide) and wide[0][0] < wide[1][0] < wide[2][0],
+                      f"wide Options places the Collection cards in three columns ({wide})")
+            else:
+                check(all(wide) and wide[0][0] == wide[2][0] < wide[1][0] and wide[2][1] > wide[0][1],
+                      f"screen-limited Options wraps the third Collection card ({wide})")
             narrow_window = options_resize(720)
             narrow = [option_control(*args).get("bounds") for args in collection_controls]
             check(all(narrow) and narrow[0][0] == narrow[1][0] == narrow[2][0] and
@@ -1865,6 +2019,25 @@ def main(exe):
             check(not again.get("isError") and again.get("structuredContent", {}).get("imported") == 0 and
                   "1 was imported before" in text_of(again),
                   f"and run again, imports nothing it took before, and says so ({text_of(again)})")
+
+            # Outside files acquire dates and checksums while the first presence check is in flight.
+            writer.call("command_run", {"command": "view_items"})
+            shutil.copyfile(os.path.join(collection, "pompei.png"), os.path.join(card, "copy.png"))
+            write_png(os.path.join(card, "new.png"), width=71, height=53, xmp=taken("2023-02-01T12:00:00"))
+            writer.call("navigate", {"to": card})
+            writer.call("wait_until_idle", {"timeout_s": 30})
+            writer.call("command_run", {"command": "group_presence"})
+            expected = {"Possible copy in collection", "Outside collection; no possible copy identified"}
+            deadline = time.monotonic() + 15
+            while True:
+                snapshot = writer.call("snapshot", {"view": "items"})
+                assert not snapshot.get("isError"), text_of(snapshot)
+                nodes = snapshot["structuredContent"]["nodes"]
+                names = {n["name"] for n in nodes}
+                if expected <= names or time.monotonic() >= deadline:
+                    break
+                time.sleep(0.1)
+            check(expected <= names, f"presence distinguishes the card's copy from a new photo ({names})")
 
             if sys.platform == "win32":
                 windows_prompt(writer, collection, check)

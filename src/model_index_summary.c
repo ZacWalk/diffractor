@@ -928,6 +928,8 @@ df_index_histograms* df_index_histograms_copy(const df_index_histograms* src)
 		return NULL;
 	}
 	dst->file_types = src->file_types;
+	memcpy(dst->group_pictures, src->group_pictures, sizeof dst->group_pictures);
+	memcpy(dst->group_picture_ranks, src->group_picture_ranks, sizeof dst->group_picture_ranks);
 	dst->dates = src->dates;
 	dst->locations = src->locations;
 	dst->year = src->year;
@@ -1056,8 +1058,14 @@ void df_index_histograms_record(df_index_histograms* self, const struct df_locat
 	const int32_t gid = file->ft->group->id;
 	if (gid >= 0 && gid < DF_FILE_GROUP_MAX_COUNT)
 	{
-		self->file_types.counts[gid].count += 1u;
-		self->file_types.counts[gid].size += file->size;
+		const uint8_t rank = df_thumbnail_representative_rank(file, md);
+		df_file_group_histogram_record_file(&self->file_types, file, path, rank);
+		if (df_should_replace_thumbnail_representative(path, rank, self->group_pictures[gid],
+		                                               self->group_picture_ranks[gid]))
+		{
+			self->group_pictures[gid] = path;
+			self->group_picture_ranks[gid] = rank;
+		}
 	}
 
 	const txt_date ctd = {(uint64_t)(created > 0 ? created : 0)};

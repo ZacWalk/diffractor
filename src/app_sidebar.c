@@ -77,17 +77,31 @@ enum
 	ID_SIDE_FACE_BTN,
 	ID_SIDE_FACE_INDEXING,
 	ID_SIDE_FACE_ROW,
-	ID_SIDE_ROWS,
 	ID_SIDE_LINK_FAV_TAGS,
 	ID_SIDE_LINK_EDIT_TAGS,
-	ID_SIDE_LINK_CUSTOMISE
+	ID_SIDE_LINK_CUSTOMISE,
+	ID_SIDE_HEAD
+};
+
+enum
+{
+	SIDE_SEARCHES,
+	SIDE_DRIVES,
+	SIDE_RATINGS,
+	SIDE_LABELS,
+	SIDE_TAGS,
+	SIDE_GROUPS,
+	ID_SIDE_TITLE = ID_SIDE_HEAD + SIDE_GROUPS,
+	ID_SIDE_ROWS = ID_SIDE_TITLE + SIDE_GROUPS,
+	ID_SIDE_GROUP = ID_SIDE_ROWS + SIDE_GROUPS
 };
 
 enum
 {
 	DF_SIDEBAR_VIS_SIZE = 220,
 	DF_SIDEBAR_VISUAL_MARGIN = 7,
-	DF_SIDEBAR_TEXT_ROW_H = 22,
+	DF_SIDEBAR_TEXT_ROW_H = 24,
+	DF_SIDEBAR_FACE_H = 30,
 	DF_SIDEBAR_DRIVE_ROW_H = 32,
 	DF_SIDEBAR_HISTORY_H = 124,
 	DF_HIST_COLS = 12,
@@ -323,7 +337,6 @@ typedef enum df_sidebar_sum_kind
 	DF_SUM_NONE = 0,
 	DF_SUM_COUNT_MATCHES,
 	DF_SUM_TAG,
-	DF_SUM_PERSON,
 	DF_SUM_RATING,
 	DF_SUM_LABEL
 } df_sidebar_sum_kind;
@@ -358,7 +371,7 @@ typedef struct df_sidebar_row
 	uint64_t drive_used;
 	uint64_t drive_free;
 	uint64_t drive_capacity;
-	double drive_usage;
+	double bar_fraction;
 	uint32_t drive_type;
 } df_sidebar_row;
 
@@ -377,10 +390,12 @@ typedef struct df_sidebar_view_block
 	ui_button_state face_indexing;
 	char face_indexing_buf[128];
 	ui_canvas_state face_row;
-	ui_list_state rows;
-	ui_control links_rule;
+	ui_button_state headings[SIDE_GROUPS];
+	ui_label_state titles[SIDE_GROUPS];
+	ui_box_state groups[SIDE_GROUPS];
+	ui_list_state rows[SIDE_GROUPS];
+	bool collapsed[SIDE_GROUPS];
 	ui_button_state link_fav_tags;
-	char link_fav_tags_buf[96];
 	ui_button_state link_edit_tags;
 	ui_button_state link_customise;
 } df_sidebar_view_block;
@@ -390,7 +405,7 @@ static const ui_def sidebar_def[] = {
 	{.kind = UI_SCROLL, .children = 1, .id = ID_SIDE_SCROLL, .style = UI_SCROLL_VERTICAL,
 	 .flags = UI_SCROLL_SPLIT_RAIL,
 	 .state = offsetof(df_sidebar_view_block, scroll)},
-	{.kind = UI_COLUMN, .children = 12, .pad_x = 4, .pad_y = 4, .gap = 4},
+	{.kind = UI_COLUMN, .children = 8, .pad_x = 4, .pad_y = 4, .gap = 4},
 	{.kind = UI_BUTTON, .id = ID_SIDE_INDEXING, .style = UI_BUTTON_FLAT, .flags = UI_HIDDEN | UI_PRIMARY | UI_TOOLTIP,
 	 .state = offsetof(df_sidebar_view_block, indexing),
 	 .buffer = offsetof(df_sidebar_view_block, indexing_buf), .capacity = sizeof(((df_sidebar_view_block*)0)->indexing_buf)},
@@ -414,26 +429,66 @@ static const ui_def sidebar_def[] = {
 	{.kind = UI_BUTTON, .id = ID_SIDE_FACE_INDEXING, .style = UI_BUTTON_FLAT, .flags = UI_HIDDEN | UI_TOOLTIP,
 	 .state = offsetof(df_sidebar_view_block, face_indexing),
 	 .buffer = offsetof(df_sidebar_view_block, face_indexing_buf), .capacity = sizeof(((df_sidebar_view_block*)0)->face_indexing_buf)},
-	{.kind = UI_CANVAS, .id = ID_SIDE_FACE_ROW, .height = 44, .tooltip_delay = -1,
+	{.kind = UI_CANVAS, .id = ID_SIDE_FACE_ROW, .height = DF_SIDEBAR_FACE_H, .tooltip_delay = -1,
 	 .flags = UI_HIDDEN | UI_TOOLTIP | UI_FOCUSABLE,
 	 .text = DD_STR("faces"),
 	 .state = offsetof(df_sidebar_view_block, face_row)},
-	{.kind = UI_LIST, .id = ID_SIDE_ROWS, .tooltip_delay = 150, .flags = UI_TOOLTIP | UI_LIST_LINKS | UI_SCROLL_CONTENT,
-	 .state = offsetof(df_sidebar_view_block, rows)},
-	{.kind = UI_SEPARATOR, .state = offsetof(df_sidebar_view_block, links_rule)},
-	{.kind = UI_BUTTON, .id = ID_SIDE_LINK_FAV_TAGS, .style = UI_BUTTON_LINK, .align = UI_ALIGN_CENTRE,
-	 .command = DF_CMD_VIEW_FAVORITE_TAGS, .label = DF_T_COMMAND_FAVORITE_TAGS,
-	 .state = offsetof(df_sidebar_view_block, link_fav_tags),
-	 .buffer = offsetof(df_sidebar_view_block, link_fav_tags_buf), .capacity = sizeof(((df_sidebar_view_block*)0)->link_fav_tags_buf)},
-	{.kind = UI_BUTTON, .id = ID_SIDE_LINK_EDIT_TAGS, .style = UI_BUTTON_LINK, .align = UI_ALIGN_CENTRE,
-	 .command = DF_CMD_FAVORITE_TAGS, .label = DF_T_CUSTOMISE_TAGS_TITLE,
-	 .state = offsetof(df_sidebar_view_block, link_edit_tags)},
-	{.kind = UI_BUTTON, .id = ID_SIDE_LINK_CUSTOMISE, .style = UI_BUTTON_LINK, .align = UI_ALIGN_CENTRE,
-	 .command = DF_CMD_OPTIONS_SIDEBAR, .label = DF_T_COMMAND_CUSTOMISE,
+	{.kind = UI_COLUMN, .children = SIDE_GROUPS, .gap = 14},
+	{.kind = UI_COLUMN, .children = 2, .gap = 2, .id = ID_SIDE_GROUP + SIDE_SEARCHES,
+	 .state = (uint32_t)offsetof(df_sidebar_view_block, groups[SIDE_SEARCHES])},
+	{.kind = UI_ROW, .children = 3},
+	{.kind = UI_BUTTON, .id = ID_SIDE_HEAD + SIDE_SEARCHES, .style = UI_BUTTON_ICON, .icon = DF_ICON_DOWN,
+	 .flags = UI_NO_FOCUS | UI_DECORATIVE, .width = 24, .state = (uint32_t)offsetof(df_sidebar_view_block, headings[SIDE_SEARCHES])},
+	{.kind = UI_LABEL, .id = ID_SIDE_TITLE + SIDE_SEARCHES, .style = UI_TEXT_LINK, .grow = 1, .align = UI_ALIGN_STRETCH,
+	 .flags = UI_FOCUSABLE, .label = DF_T_CUSTOMISE_SEARCHES_TITLE, .state = (uint32_t)offsetof(df_sidebar_view_block, titles[SIDE_SEARCHES])},
+	{.kind = UI_BUTTON, .id = ID_SIDE_LINK_CUSTOMISE, .style = UI_BUTTON_ICON, .flags = UI_TOOLTIP,
+	 .command = DF_CMD_OPTIONS_SIDEBAR, .icon = DF_ICON_SETTINGS,
 	 .state = offsetof(df_sidebar_view_block, link_customise)},
+	{.kind = UI_LIST, .id = ID_SIDE_ROWS + SIDE_SEARCHES, .tooltip_delay = 150, .flags = UI_TOOLTIP | UI_LIST_LINKS | UI_SCROLL_CONTENT,
+	 .state = (uint32_t)offsetof(df_sidebar_view_block, rows[SIDE_SEARCHES])},
+	{.kind = UI_COLUMN, .children = 2, .gap = 2, .id = ID_SIDE_GROUP + SIDE_DRIVES,
+	 .state = (uint32_t)offsetof(df_sidebar_view_block, groups[SIDE_DRIVES])},
+	{.kind = UI_ROW, .children = 2},
+	{.kind = UI_BUTTON, .id = ID_SIDE_HEAD + SIDE_DRIVES, .style = UI_BUTTON_ICON, .icon = DF_ICON_DOWN,
+	 .flags = UI_NO_FOCUS | UI_DECORATIVE, .width = 24, .state = (uint32_t)offsetof(df_sidebar_view_block, headings[SIDE_DRIVES])},
+	{.kind = UI_LABEL, .id = ID_SIDE_TITLE + SIDE_DRIVES, .style = UI_TEXT_LINK, .grow = 1, .align = UI_ALIGN_STRETCH,
+	 .flags = UI_FOCUSABLE, .label = DF_T_SIDEBAR_DRIVES, .state = (uint32_t)offsetof(df_sidebar_view_block, titles[SIDE_DRIVES])},
+	{.kind = UI_LIST, .id = ID_SIDE_ROWS + SIDE_DRIVES, .tooltip_delay = 150, .flags = UI_TOOLTIP | UI_LIST_LINKS | UI_SCROLL_CONTENT,
+	 .state = (uint32_t)offsetof(df_sidebar_view_block, rows[SIDE_DRIVES])},
+	{.kind = UI_COLUMN, .children = 2, .gap = 2, .id = ID_SIDE_GROUP + SIDE_RATINGS,
+	 .state = (uint32_t)offsetof(df_sidebar_view_block, groups[SIDE_RATINGS])},
+	{.kind = UI_ROW, .children = 2},
+	{.kind = UI_BUTTON, .id = ID_SIDE_HEAD + SIDE_RATINGS, .style = UI_BUTTON_ICON, .icon = DF_ICON_DOWN,
+	 .flags = UI_NO_FOCUS | UI_DECORATIVE, .width = 24, .state = (uint32_t)offsetof(df_sidebar_view_block, headings[SIDE_RATINGS])},
+	{.kind = UI_LABEL, .id = ID_SIDE_TITLE + SIDE_RATINGS, .style = UI_TEXT_LINK, .grow = 1, .align = UI_ALIGN_STRETCH,
+	 .flags = UI_FOCUSABLE, .label = DF_T_SIDEBAR_RATINGS, .state = (uint32_t)offsetof(df_sidebar_view_block, titles[SIDE_RATINGS])},
+	{.kind = UI_LIST, .id = ID_SIDE_ROWS + SIDE_RATINGS, .tooltip_delay = 150, .flags = UI_TOOLTIP | UI_LIST_LINKS | UI_SCROLL_CONTENT,
+	 .state = (uint32_t)offsetof(df_sidebar_view_block, rows[SIDE_RATINGS])},
+	{.kind = UI_COLUMN, .children = 2, .gap = 2, .id = ID_SIDE_GROUP + SIDE_LABELS,
+	 .state = (uint32_t)offsetof(df_sidebar_view_block, groups[SIDE_LABELS])},
+	{.kind = UI_ROW, .children = 2},
+	{.kind = UI_BUTTON, .id = ID_SIDE_HEAD + SIDE_LABELS, .style = UI_BUTTON_ICON, .icon = DF_ICON_DOWN,
+	 .flags = UI_NO_FOCUS | UI_DECORATIVE, .width = 24, .state = (uint32_t)offsetof(df_sidebar_view_block, headings[SIDE_LABELS])},
+	{.kind = UI_LABEL, .id = ID_SIDE_TITLE + SIDE_LABELS, .style = UI_TEXT_LINK, .grow = 1, .align = UI_ALIGN_STRETCH,
+	 .flags = UI_FOCUSABLE, .label = DF_T_SIDEBAR_LABELS, .state = (uint32_t)offsetof(df_sidebar_view_block, titles[SIDE_LABELS])},
+	{.kind = UI_LIST, .id = ID_SIDE_ROWS + SIDE_LABELS, .tooltip_delay = 150, .flags = UI_TOOLTIP | UI_LIST_LINKS | UI_SCROLL_CONTENT,
+	 .state = (uint32_t)offsetof(df_sidebar_view_block, rows[SIDE_LABELS])},
+	{.kind = UI_COLUMN, .children = 2, .gap = 2, .id = ID_SIDE_GROUP + SIDE_TAGS,
+	 .state = (uint32_t)offsetof(df_sidebar_view_block, groups[SIDE_TAGS])},
+	{.kind = UI_ROW, .children = 4},
+	{.kind = UI_BUTTON, .id = ID_SIDE_HEAD + SIDE_TAGS, .style = UI_BUTTON_ICON, .icon = DF_ICON_DOWN,
+	 .flags = UI_NO_FOCUS | UI_DECORATIVE, .width = 24, .state = (uint32_t)offsetof(df_sidebar_view_block, headings[SIDE_TAGS])},
+	{.kind = UI_LABEL, .id = ID_SIDE_TITLE + SIDE_TAGS, .style = UI_TEXT_LINK, .grow = 1, .align = UI_ALIGN_STRETCH,
+	 .flags = UI_FOCUSABLE, .label = DF_T_TAGS_TITLE, .state = (uint32_t)offsetof(df_sidebar_view_block, titles[SIDE_TAGS])},
+	{.kind = UI_BUTTON, .id = ID_SIDE_LINK_FAV_TAGS, .style = UI_BUTTON_ICON, .flags = UI_TOOLTIP,
+	 .command = DF_CMD_VIEW_FAVORITE_TAGS, .icon = DF_ICON_STAR, .state = offsetof(df_sidebar_view_block, link_fav_tags)},
+	{.kind = UI_BUTTON, .id = ID_SIDE_LINK_EDIT_TAGS, .style = UI_BUTTON_ICON, .flags = UI_TOOLTIP,
+	 .command = DF_CMD_FAVORITE_TAGS, .icon = DF_ICON_EDIT, .state = offsetof(df_sidebar_view_block, link_edit_tags)},
+	{.kind = UI_LIST, .id = ID_SIDE_ROWS + SIDE_TAGS, .tooltip_delay = 150, .flags = UI_TOOLTIP | UI_LIST_LINKS | UI_SCROLL_CONTENT,
+	 .state = (uint32_t)offsetof(df_sidebar_view_block, rows[SIDE_TAGS])},
 };
 
-enum { ROW_TITLE = 2, ROW_BADGE = 4, ROW_ICON = 5, ROW_DRIVE_USAGE = 10 };
+enum { ROW_TITLE = 2, ROW_BADGE = 4, ROW_ICON = 5, ROW_FRACTION = 10 };
 static const ui_field row_fields[] = {
 	{.use = UI_USE_KEY, .type = UI_TYPE_U64, .at = offsetof(df_sidebar_row, key)},
 	{.use = UI_USE_TITLE, .type = UI_TYPE_STRING, .at = offsetof(df_sidebar_row, title)},
@@ -444,28 +499,43 @@ static const ui_field row_fields[] = {
 	{.use = UI_USE_RATING, .type = UI_TYPE_U8, .at = offsetof(df_sidebar_row, rating)},
 	{.use = UI_USE_STATE, .type = UI_TYPE_U8, .at = offsetof(df_sidebar_row, ui_state)},
 	{.use = UI_USE_TEMPLATE, .type = UI_TYPE_U8, .at = offsetof(df_sidebar_row, template_index)},
-	{.use = UI_USE_VALUE, .type = UI_TYPE_F64, .at = offsetof(df_sidebar_row, drive_usage)},
+	{.use = UI_USE_VALUE, .type = UI_TYPE_F64, .at = offsetof(df_sidebar_row, bar_fraction)},
 };
 
 static const ui_def sidebar_row_def[] = {
 	{.kind = UI_ROW, .children = 3, .gap = 4, .align = UI_ALIGN_CENTRE},
 	{.kind = UI_ICON, .style = UI_ICON_RECORD, .field = ROW_ICON},
 	{.kind = UI_LABEL, .grow = 1, .field = ROW_TITLE},
-	{.kind = UI_LABEL, .align = UI_JUSTIFY_END, .field = ROW_BADGE},
+	{.kind = UI_LABEL, .style = UI_TEXT_SMALL, .align = UI_JUSTIFY_END, .field = ROW_BADGE},
 };
 static const ui_def sidebar_drive_def[] = {
 	{.kind = UI_COLUMN, .children = 2, .gap = 2},
 	{.kind = UI_ROW, .children = 3, .gap = 4, .align = UI_ALIGN_CENTRE},
 	{.kind = UI_ICON, .field = ROW_ICON},
 	{.kind = UI_LABEL, .grow = 1, .field = ROW_TITLE},
-	{.kind = UI_LABEL, .align = UI_JUSTIFY_END, .field = ROW_BADGE},
-	{.kind = UI_PROGRESS, .height = 8, .field = ROW_DRIVE_USAGE},
+	{.kind = UI_LABEL, .style = UI_TEXT_SMALL, .align = UI_JUSTIFY_END, .field = ROW_BADGE},
+	{.kind = UI_PROGRESS, .height = 4, .field = ROW_FRACTION},
+};
+static const ui_def sidebar_rating_def[] = {
+	{.kind = UI_ROW, .children = 3, .align = UI_ALIGN_CENTRE, .gap = 6},
+	{.kind = UI_ICON, .style = UI_ICON_RECORD, .field = ROW_ICON},
+	{.kind = UI_PROGRESS, .height = 3, .grow = 1, .field = ROW_FRACTION},
+	{.kind = UI_LABEL, .style = UI_TEXT_SMALL, .align = UI_JUSTIFY_END, .field = ROW_BADGE},
+};
+static const ui_def sidebar_tag_def[] = {
+	{.kind = UI_ROW, .children = 2, .gap = 6, .pad_x = 8, .align = UI_ALIGN_CENTRE},
+	{.kind = UI_LABEL, .grow = 1, .field = ROW_TITLE},
+	{.kind = UI_LABEL, .style = UI_TEXT_SMALL, .align = UI_JUSTIFY_END, .field = ROW_BADGE},
 };
 static const ui_template sidebar_templates[] = {
 	{.def = sidebar_row_def, .count = sizeof sidebar_row_def / sizeof sidebar_row_def[0],
 	 .height = DF_SIDEBAR_TEXT_ROW_H},
 	{.def = sidebar_drive_def, .count = sizeof sidebar_drive_def / sizeof sidebar_drive_def[0],
 	 .height = DF_SIDEBAR_DRIVE_ROW_H},
+	{.def = sidebar_tag_def, .count = sizeof sidebar_tag_def / sizeof sidebar_tag_def[0],
+	 .height = DF_SIDEBAR_TEXT_ROW_H},
+	{.def = sidebar_rating_def, .count = sizeof sidebar_rating_def / sizeof sidebar_rating_def[0],
+	 .height = DF_SIDEBAR_TEXT_ROW_H},
 };
 // clang-format on
 
@@ -477,6 +547,7 @@ typedef struct df_pie_entry
 	uint64_t count;
 	uint64_t size;
 	df_file_group_ref group;
+	dd_string picture;
 	bool focus;
 } df_pie_entry;
 
@@ -623,15 +694,6 @@ typedef struct df_sidebar_drive
 	uint32_t type;
 } df_sidebar_drive;
 
-typedef struct df_sidebar_preview_job
-{
-	df_index_state* index;
-	dd_string path;
-	uint32_t request;
-	bool show_rotated;
-	const df_image* image;
-} df_sidebar_preview_job;
-
 typedef struct df_sidebar_state
 {
 	df_view_state* vs;
@@ -655,8 +717,9 @@ typedef struct df_sidebar_state
 	df_array root_totals; /* df_folder_total */
 	uint64_t folder_count;
 
-	dd_string preview_path;
-	bool preview_rotated;
+	df_preview_key preview_key;
+	df_preview_key wanted_preview;
+	uint64_t preview_pending;
 	const df_image* preview;
 	draw_texture_ref preview_texture;
 
@@ -670,8 +733,7 @@ typedef struct df_sidebar_state
 	df_face_row_state_ui face_row;
 } df_sidebar_state;
 
-static uint32_t preview_request;
-static uint32_t preview_pending;
+static uint64_t preview_request;
 /* The rows are counted one job at a time: counts_pending holds the request out, zero when none is. Atomic. */
 static uint32_t counts_request;
 static uint32_t counts_pending;
@@ -790,8 +852,9 @@ static uint16_t id_at_buf(const uint16_t* ids, ld_size extent, int32_t x, int32_
 
 /* ---- 3D Tilted Pie Chart ------------------------------------------------------------------------------------ */
 
-static void pie_populate(const df_file_group_histogram* summary)
+static void pie_populate(const df_index_histograms* histograms)
 {
+	const df_file_group_histogram* summary = &histograms->file_types;
 	typedef struct group_count
 	{
 		int64_t weight;
@@ -885,6 +948,7 @@ static void pie_populate(const df_file_group_histogram* summary)
 			{
 				state.pie.entries[seg].id = seg;
 				state.pie.entries[seg].group = counts[i].group;
+				state.pie.entries[seg].picture = histograms->group_pictures[counts[i].group->id];
 				state.pie.entries[seg].count = counts[i].count;
 				state.pie.entries[seg].size = counts[i].size;
 			}
@@ -1142,7 +1206,6 @@ static bool history_pan_to(double years)
 	state.history.chart_invalid = true;
 	state.history.retest_hover = true;
 	ui_update(&state.view.view, ID_SIDE_HISTORY);
-	ui_tooltip_refresh(&state.view.view, ID_SIDE_HISTORY);
 	return true;
 }
 
@@ -1234,6 +1297,7 @@ static void history_populate(const df_date_histogram* summary)
 	state.history.hover_month = -1;
 	state.history.generation += 1;
 	state.history.chart_invalid = true;
+	state.history.retest_hover = true;
 }
 
 static bool calendar_chart_begin(df_chart_surface* chart);
@@ -1350,6 +1414,31 @@ static bool history_rasterize(ld_size extent)
 
 static int32_t history_month_at(ld_pointf at, float scale);
 
+static bool history_rebuild(ld_size extent, float scale)
+{
+	if (!history_rasterize(extent))
+	{
+		return false;
+	}
+	state.history.chart_invalid = false;
+	if (state.history.retest_hover && state.view.history.inside && !state.history.tracking)
+	{
+		const int32_t month = history_month_at(state.view.history.pointer, scale);
+		if (month != state.history.hover_month)
+		{
+			state.history.hover_month = month;
+			if (!history_rasterize(extent))
+			{
+				state.history.chart_invalid = true;
+				return false;
+			}
+		}
+		ui_tooltip_refresh(&state.view.view, ID_SIDE_HISTORY);
+	}
+	state.history.retest_hover = false;
+	return true;
+}
+
 static void history_paint(const ui_paint_event* p)
 {
 	const int32_t w = p->pixels.right - p->pixels.left;
@@ -1386,23 +1475,9 @@ static void history_paint(const ui_paint_event* p)
 	    state.history.rendered_top_pad != state.history.top_pad ||
 	    state.history.rendered_depth != state.history.depth_x)
 	{
-		if (!history_rasterize(extent))
+		if (!history_rebuild(extent, p->scale))
 		{
 			return;
-		}
-		state.history.chart_invalid = false;
-		if (state.history.retest_hover)
-		{
-			state.history.retest_hover = false;
-			if (state.view.history.inside && !state.history.tracking)
-			{
-				state.history.hover_month = history_month_at(state.view.history.pointer, p->scale);
-				if (state.history.hover_month >= 0)
-				{
-					(void)history_rasterize(extent);
-					ui_tooltip_refresh(&state.view.view, ID_SIDE_HISTORY);
-				}
-			}
 		}
 		upload_image_to_tex(pf_textures(), &state.history.tex, state.history.chart.pixels);
 		state.history.rendered_extent = extent;
@@ -2358,7 +2433,7 @@ static void face_row_paint(const ui_paint_event* p)
 				                           sq.right - sq.left, sq.bottom - sq.top, &tl) == DD_OK &&
 				    tl != NULL)
 				{
-					ld_point org = {sq.left, sq.top + ((sq.bottom - sq.top) - tl->extent.height) / 2};
+					ld_point org = {sq.left, sq.top};
 					draw_list_text(p->rec, tl, org, draw_color_from_color32(fg), (draw_highlight_view){NULL, 0});
 				}
 			}
@@ -2385,7 +2460,7 @@ static void face_row_paint(const ui_paint_event* p)
 			                           sq.right - sq.left, sq.bottom - sq.top, &tl) == DD_OK &&
 			    tl != NULL)
 			{
-				ld_point org = {sq.left, sq.top + ((sq.bottom - sq.top) - tl->extent.height) / 2};
+				ld_point org = {sq.left, sq.top};
 				draw_list_text(p->rec, tl, org, draw_color_from_color32(dim), (draw_highlight_view){NULL, 0});
 			}
 		}
@@ -2532,7 +2607,7 @@ void df_app_logo_paint(df_app_logo* self, const ui_paint_event* p, ld_rectf boun
 			if (draw_text_layout_build(p->text, p->scratch, font, DRAW_TEXT_SINGLE_LINE, txt, tw, h, &tl) == DD_OK &&
 			    tl != NULL)
 			{
-				const ld_point org = {tx, p->pixels.top + (h - tl->extent.height) / 2};
+				const ld_point org = {tx, p->pixels.top};
 				draw_list_text(p->rec, tl, org, fg, (draw_highlight_view){NULL, 0});
 			}
 		}
@@ -2646,7 +2721,7 @@ static void row_refresh_badge(df_sidebar_row* r)
 		char sbuf[160];
 		const dd_string us = sidebar_format_bytes(r->drive_used, dd_slice_of(ubuf, sizeof ubuf));
 		const dd_string cs = sidebar_format_bytes(r->drive_capacity, dd_slice_of(cbuf, sizeof cbuf));
-		const int n = snprintf(sbuf, sizeof sbuf, "%.*s|%.*s", (int)us.len, (const char*)us.p, (int)cs.len,
+		const int n = snprintf(sbuf, sizeof sbuf, "%.*s / %.*s", (int)us.len, (const char*)us.p, (int)cs.len,
 		                       (const char*)cs.p);
 		if (n > 0)
 		{
@@ -2673,7 +2748,6 @@ static df_file_group_histogram eval_row_sum(df_index_state* index, const df_side
 	case DF_SUM_COUNT_MATCHES:
 		return df_index_state_count_matches(index, &r->search, cancel, cancel_gen, DF_SEARCH_EXECUTION_AUTOMATIC);
 	case DF_SUM_TAG: return df_index_state_tag_summary(index, r->sum_arg);
-	case DF_SUM_PERSON: return df_index_state_person_summary(index, r->sum_arg);
 	case DF_SUM_RATING: return df_index_state_rating_summary(index, r->sum_rating);
 	case DF_SUM_LABEL: return df_index_state_label_summary(index, r->sum_arg);
 	case DF_SUM_NONE: break;
@@ -2731,6 +2805,7 @@ static void init_sidebar_row(df_sidebar_row* r, dd_string key_str, const df_arra
 
 typedef struct df_sidebar_rebuild_job
 {
+	uint32_t first[SIDE_GROUPS + 1];
 	df_index_state* index;
 	uint64_t request_id;
 	df_settings_sidebar cfg;
@@ -2776,26 +2851,82 @@ static void sidebar_compose_chrome(void)
 	ui_show(&state.view.view, ID_SIDE_FACE_ROW, !state.show_face_switch);
 }
 
-static void sidebar_bind_rows(void)
+static bool sidebar_list_id(uint32_t id)
+{
+	return id >= ID_SIDE_ROWS && id < ID_SIDE_ROWS + SIDE_GROUPS;
+}
+
+static void sidebar_rating_bars(void)
+{
+	const ui_binding* ratings = &state.view.rows[SIDE_RATINGS].items.binding;
+	df_sidebar_row* rows = ratings->records;
+	uint64_t peak = 0;
+	for (uint32_t i = 0; i < ratings->count; ++i)
+	{
+		const uint64_t count = df_file_group_histogram_total_items(&rows[i].summary).count;
+		if (rows[i].rating != 0 && count > peak)
+		{
+			peak = count;
+		}
+	}
+	for (uint32_t i = 0; i < ratings->count; ++i)
+	{
+		const uint64_t count = df_file_group_histogram_total_items(&rows[i].summary).count;
+		rows[i].bar_fraction = peak != 0 && rows[i].rating != 0 ? (double)count / (double)peak : 0.0;
+	}
+}
+
+static void sidebar_rows_changed(void)
+{
+	for (uint32_t i = 0; i < SIDE_GROUPS; ++i)
+	{
+		ui_changed(&state.view.view, ID_SIDE_ROWS + i, 0);
+	}
+}
+
+static void sidebar_show_group(uint32_t group)
+{
+	const bool closed = state.view.collapsed[group];
+	state.view.headings[group].icon = closed ? DF_ICON_RIGHT : DF_ICON_DOWN;
+	state.view.titles[group].color = bgra_darken(sidebar_fg_ui_color(), 0.16f);
+	ui_show(&state.view.view, ID_SIDE_ROWS + group, !closed && state.view.rows[group].items.binding.count != 0);
+	ui_update(&state.view.view, ID_SIDE_HEAD + group);
+}
+
+static void sidebar_bind_rows(const df_sidebar_rebuild_job* job)
 {
 	ui_binding b;
 	memset(&b, 0, sizeof b);
 	b.fields = row_fields;
 	b.field_count = (uint32_t)(sizeof row_fields / sizeof row_fields[0]);
-	b.records = state.rows.p;
-	b.count = (uint32_t)state.rows.count;
 	b.stride = (uint32_t)sizeof(df_sidebar_row);
-	b.sections = (const ui_section*)state.sections.p;
-	b.section_count = (uint32_t)state.sections.count;
 	b.templates = sidebar_templates;
 	b.template_count = sizeof sidebar_templates / sizeof sidebar_templates[0];
 	b.tags[0] = df_array_tag(&state.rows);
-	b.tags[2] = df_array_tag(&state.sections);
-	const dd_status bind_st = ui_bind(&state.view.view, ID_SIDE_ROWS, b);
-	if (bind_st != DD_OK)
+	for (uint32_t i = 0; i < SIDE_GROUPS; ++i)
 	{
-		df_log(df_cs("sidebar binding"), dd_status_name(bind_st));
+		b.count = job->first[i + 1] - job->first[i];
+		b.records = b.count != 0 ? df_array_at(&state.rows, job->first[i]) : NULL;
+		b.sections = i == SIDE_SEARCHES ? (const ui_section*)state.sections.p : NULL;
+		b.section_count = i == SIDE_SEARCHES ? (uint32_t)state.sections.count : 0;
+		b.tags[2] = df_array_tag(&state.sections);
+		const dd_status bind_st = ui_bind(&state.view.view, ID_SIDE_ROWS + i, b);
+		if (bind_st != DD_OK)
+		{
+			ui_unbind(&state.view.view, ID_SIDE_ROWS + i);
+			df_log(df_cs("sidebar binding"), dd_status_name(bind_st));
+		}
+		const bool visible = i == SIDE_TAGS ? job->cfg.show_tags : b.count != 0;
+		ui_show(&state.view.view, ID_SIDE_GROUP + i, visible || i == SIDE_SEARCHES);
+		if (i == SIDE_SEARCHES)
+		{
+			ui_show(&state.view.view, ID_SIDE_HEAD + i, visible);
+			ui_show(&state.view.view, ID_SIDE_TITLE + i, visible);
+		}
+		sidebar_show_group(i);
 	}
+	state.view.link_fav_tags.icon = job->cfg.show_favorite_tags_only ? DF_ICON_STAR_SOLID : DF_ICON_STAR;
+	sidebar_rating_bars();
 }
 
 static void sidebar_rebuild_job_release(void* block)
@@ -2832,17 +2963,9 @@ static void sidebar_rebuild_done_ui(void* block)
 			row_refresh_badge((df_sidebar_row*)df_array_at(&state.rows, i));
 		}
 
-		const dd_status fav_text = ui_set_text(&state.view.view, ID_SIDE_LINK_FAV_TAGS,
-		                                       df_tt(job->cfg.show_favorite_tags_only ? DF_T_COMMAND_ALL_TAGS
-		                                                                              : DF_T_COMMAND_FAVORITE_TAGS));
-		if (fav_text != DD_OK)
-		{
-			df_log(df_cs("sidebar favorite tags link"), dd_status_name(fav_text));
-		}
-
 		sidebar_faces_changed(state.vs, true);
 		sidebar_compose_chrome();
-		sidebar_bind_rows();
+		sidebar_bind_rows(job);
 		df_array_free(&old_rows);
 		df_array_free(&old_sections);
 		df_array_free(&old_people);
@@ -3061,9 +3184,9 @@ static void sidebar_rebuild_worker(void* block)
 		}
 	}
 
+	job->first[SIDE_DRIVES] = (uint32_t)job->rows.count;
 	if (job->cfg.show_drives && job->drives.count > 0)
 	{
-		const uint32_t drv_first = (uint32_t)job->rows.count;
 		for (size_t i = 0; i < job->drives.count; ++i)
 		{
 			const df_sidebar_drive* d = (const df_sidebar_drive*)df_array_at(&job->drives, i);
@@ -3083,7 +3206,7 @@ static void sidebar_rebuild_worker(void* block)
 			r.drive_used = d->used;
 			r.drive_free = d->available;
 			r.drive_capacity = d->capacity;
-			r.drive_usage = d->capacity != 0 ? (double)d->used / (double)d->capacity : 0.0;
+			r.bar_fraction = d->capacity != 0 ? (double)d->used / (double)d->capacity : 0.0;
 			r.drive_type = d->type;
 			r.icon = df_drive_icon((sys_drive_type)d->type);
 			r.tooltip_icon = r.icon;
@@ -3105,12 +3228,11 @@ static void sidebar_rebuild_worker(void* block)
 				*pushed = r;
 			}
 		}
-		add_row_section(job, drv_first);
 	}
 
+	job->first[SIDE_RATINGS] = (uint32_t)job->rows.count;
 	if (job->cfg.show_ratings)
 	{
-		const uint32_t rat_first = (uint32_t)job->rows.count;
 		for (int32_t rating = 5; rating >= 1; --rating)
 		{
 			char kbuf[32];
@@ -3118,9 +3240,12 @@ static void sidebar_rebuild_worker(void* block)
 			df_sidebar_row r;
 			init_sidebar_row(&r, (dd_string){(const uint8_t*)kbuf, (size_t)kn}, &job->existing);
 			(void)df_search_parse(r.row_key, &r.search);
+			df_search_set_raw_text(&r.search, r.row_key);
 			r.icon = DF_ICON_STAR_SOLID;
 			r.tooltip_icon = DF_ICON_STAR_SOLID;
 			r.rating = (uint8_t)rating;
+			r.template_index = 3;
+			r.color = UINT32_C(0xFF46BCFF);
 			r.sum_kind = DF_SUM_RATING;
 			r.sum_rating = rating;
 			r.sum_is_cheap = true;
@@ -3140,11 +3265,15 @@ static void sidebar_rebuild_worker(void* block)
 			df_sidebar_row r;
 			init_sidebar_row(&r, df_cs("rating:-1"), &job->existing);
 			(void)df_search_parse(r.row_key, &r.search);
+			df_search_set_raw_text(&r.search, r.row_key);
 			r.icon = DF_ICON_CANCEL;
 			r.tooltip_icon = DF_ICON_CANCEL;
 			r.color = DF_COLOR_RATE_REJECTED;
 			r.title = df_tt(DF_T_COMMAND_RATE_REJECTED);
-			r.sum_kind = DF_SUM_COUNT_MATCHES;
+			r.sum_kind = DF_SUM_RATING;
+			r.sum_rating = -1;
+			r.sum_is_cheap = true;
+			r.summary = df_index_state_rating_summary(idx, -1);
 			if (init_done)
 			{
 				count_one_row(idx, &counter, &r, &dummy_cancel, 0, indexed);
@@ -3155,12 +3284,11 @@ static void sidebar_rebuild_worker(void* block)
 				*pushed = r;
 			}
 		}
-		add_row_section(job, rat_first);
 	}
 
+	job->first[SIDE_LABELS] = (uint32_t)job->rows.count;
 	if (job->cfg.show_labels)
 	{
-		const uint32_t lab_first = (uint32_t)job->rows.count;
 		df_array labels;
 		df_array_init(&labels, sizeof(df_prop_text_summary_entry));
 		(void)df_index_state_distinct_labels(idx, &labels);
@@ -3216,12 +3344,11 @@ static void sidebar_rebuild_worker(void* block)
 			}
 		}
 		df_array_free(&labels);
-		add_row_section(job, lab_first);
 	}
 
+	job->first[SIDE_TAGS] = (uint32_t)job->rows.count;
 	if (job->cfg.show_tags)
 	{
-		const uint32_t tag_first = (uint32_t)job->rows.count;
 		df_array tags;
 		df_array_init(&tags, sizeof(df_prop_text_summary_entry));
 		if (!job->cfg.show_favorite_tags_only)
@@ -3261,6 +3388,7 @@ static void sidebar_rebuild_worker(void* block)
 			init_sidebar_row(&r, (dd_string){(const uint8_t*)kbuf, (size_t)kn}, &job->existing);
 			(void)df_search_add_prop_text(&r.search, DF_PROP_TAG, t->text);
 			r.icon = DF_ICON_TAG;
+			r.template_index = 2;
 			r.tooltip_icon = DF_ICON_TAG;
 			r.title = t->text;
 			r.sum_kind = DF_SUM_TAG;
@@ -3282,58 +3410,32 @@ static void sidebar_rebuild_worker(void* block)
 			}
 		}
 		df_array_free(&tags);
-		add_row_section(job, tag_first);
 	}
+	job->first[SIDE_GROUPS] = (uint32_t)job->rows.count;
 
 	/* People */
 	{
-		const uint32_t ppl_first = (uint32_t)job->rows.count;
 		df_array people;
 		df_array_init(&people, sizeof(df_prop_text_summary_entry));
 		(void)df_index_state_distinct_people(idx, &people);
 
-		for (size_t i = 0; i < people.count; ++i)
+		for (size_t i = 0; i < people.count && job->top_people.count < DF_FACE_ROW_CAP; ++i)
 		{
 			const df_prop_text_summary_entry* pe = (const df_prop_text_summary_entry*)df_array_at(&people, i);
 			if (pe->text.len == 0)
 			{
 				continue;
 			}
-			char kbuf[DF_NAME_CAP];
-			const int kn = snprintf(kbuf, sizeof kbuf, "p:%.*s", (int)pe->text.len, (const char*)pe->text.p);
-			if (kn <= 0)
-			{
-				continue;
-			}
-			df_sidebar_row r;
-			init_sidebar_row(&r, (dd_string){(const uint8_t*)kbuf, (size_t)kn}, &job->existing);
-			(void)df_search_add_prop_text(&r.search, DF_PROP_PERSON, pe->text);
-			r.icon = DF_ICON_PERSON;
-			r.tooltip_icon = DF_ICON_PERSON;
-			r.title = pe->text;
-			r.sum_kind = DF_SUM_PERSON;
-			r.sum_arg = pe->text;
-			r.sum_is_cheap = true;
-			r.summary = pe->counts;
-			if (init_done)
-			{
-				count_one_row(idx, &counter, &r, &dummy_cancel, 0, indexed);
-				if (r.summary_known && df_file_group_histogram_total_items(&r.summary).count == 0)
-				{
-					continue;
-				}
-			}
-			if (job->top_people.count < DF_FACE_ROW_CAP)
+			const uint64_t pictures = df_file_group_histogram_total_items(&pe->counts).count;
+			if (pictures != 0)
 			{
 				df_face_row_source* tp = (df_face_row_source*)df_array_push(&job->top_people);
 				if (tp != NULL)
 				{
 					memset(tp, 0, sizeof *tp);
-					tp->path = r.summary.representative_path;
-					tp->name = r.title;
-					tp->pictures = (uint32_t)df_file_group_histogram_total_items(&r.summary).count;
-					char sbuf[DF_NAME_CAP];
-					tp->search = df_intern(df_search_format_terms(&r.search, dd_slice_of((uint8_t*)sbuf, sizeof sbuf)));
+					tp->path = pe->counts.representative_path;
+					tp->name = pe->text;
+					tp->pictures = (uint32_t)pictures;
 					df_index_file item;
 					memset(&item, 0, sizeof item);
 					if (tp->path.len > 0 && df_index_state_find_item(idx, tp->path, &item) && item.has_metadata)
@@ -3347,7 +3449,7 @@ static void sidebar_rebuild_worker(void* block)
 							for (size_t ri = 0; ri < regs.count; ++ri)
 							{
 								const df_faces_named_region* reg = (const df_faces_named_region*)df_array_at(&regs, ri);
-								if (reg->area.width > 0.0 && df_text_ieq(reg->name, r.title) &&
+								if (reg->area.width > 0.0 && df_text_ieq(reg->name, tp->name) &&
 								    reg->area.width * reg->area.height > tp->area.width * tp->area.height)
 								{
 									tp->area = reg->area;
@@ -3358,14 +3460,8 @@ static void sidebar_rebuild_worker(void* block)
 					}
 				}
 			}
-			df_sidebar_row* pushed = (df_sidebar_row*)df_array_push(&job->rows);
-			if (pushed != NULL)
-			{
-				*pushed = r;
-			}
 		}
 		df_array_free(&people);
-		add_row_section(job, ppl_first);
 	}
 
 	df_search_counter_free(&counter);
@@ -3461,8 +3557,9 @@ static void counts_done_ui(void* block)
 				row_refresh_badge(row);
 			}
 		}
-		ui_changed(&state.view.view, ID_SIDE_ROWS, 0);
-		ui_tooltip_refresh(&state.view.view, ID_SIDE_ROWS);
+		sidebar_rating_bars();
+		sidebar_rows_changed();
+		ui_tooltip_refresh(&state.view.view, 0);
 	}
 
 	counts_job_release(job);
@@ -3637,79 +3734,30 @@ static const df_sidebar_row* find_row_by_key(uint64_t key)
 	return NULL;
 }
 
-static void sidebar_preview_job_release(void* block)
+static void sidebar_preview_done(uint64_t request, df_preview_key key, const df_image* image)
 {
-	df_sidebar_preview_job* job = (df_sidebar_preview_job*)block;
-	df_image_release(job->image);
-	dd_free(df_alloc(), job, sizeof *job);
-}
-
-static void sidebar_preview_done(void* block)
-{
-	df_sidebar_preview_job* job = (df_sidebar_preview_job*)block;
-	if (sys_atomic_load_u32(&preview_pending) == job->request)
+	if (state.preview_pending != request || state.vs == NULL)
 	{
-		sys_atomic_store_u32(&preview_pending, 0);
+		return;
+	}
+	state.preview_pending = 0;
+	if (!df_preview_key_eq(state.wanted_preview, key) ||
+	    !df_preview_key_eq(df_index_preview_key(state.vs->item_index, key.path), key))
+	{
+		/* The pointer moved during a read. Ask again for the current target, not every row crossed. */
+		ui_tooltip_refresh(&state.view.view, 0);
+	}
+	else if (image != NULL)
+	{
 		df_image_release(state.preview);
 		if (state.preview_texture.generation != 0 && pf_textures() != NULL)
 		{
 			draw_textures_remove(pf_textures(), state.preview_texture);
 		}
 		state.preview_texture = (draw_texture_ref){0};
-		state.preview_path = job->path;
-		state.preview_rotated = job->show_rotated;
-		state.preview = job->image;
-		job->image = NULL; /* moved out: the release skips it */
+		state.preview_key = key;
+		state.preview = df_image_retain(image);
 		ui_tooltip_refresh(&state.view.view, 0);
-	}
-	sidebar_preview_job_release(job);
-}
-
-static void sidebar_preview_load(void* block)
-{
-	df_sidebar_preview_job* job = (df_sidebar_preview_job*)block;
-	df_index_file item;
-	df_files files;
-	if (df_index_state_find_item(job->index, job->path, &item) && item.ft != NULL && df_files_init(&files) == DD_OK)
-	{
-		df_file_scan_result scan = df_files_scan_file(&files, job->path, true, item.ft, df_string_empty(),
-		                                              (ld_size){160, 160}, LF_SCAN_INTENT_INDEX, false);
-		const df_image* image = scan.thumbnail_surface;
-		if (image != NULL)
-		{
-			const draw_simple_transform turn = job->show_rotated && !scan.thumbnail_orientation_applied
-			                                       ? draw_orientation_transform(scan.orientation)
-			                                       : DRAW_SIMPLE_NONE;
-			if (turn == DRAW_SIMPLE_NONE)
-			{
-				job->image = df_image_retain(image);
-			}
-			else
-			{
-				const bool swaps = draw_simple_transform_swaps(turn);
-				df_image* turned = df_image_create(image->pixels.format,
-				                                   swaps ? image->pixels.height : image->pixels.width,
-				                                   swaps ? image->pixels.width : image->pixels.height);
-				if (turned != NULL && draw_surface_transform(df_image_view(image), turn, turned->pixels) == DD_OK)
-				{
-					job->image = turned;
-				}
-				else
-				{
-					df_image_release(turned);
-					df_log_once(df_cs("sidebar"), df_cs("Could not orient a preview"));
-				}
-			}
-		}
-		df_file_scan_result_free(&scan);
-		df_files_free(&files);
-	}
-	const uint32_t request = job->request;
-	if (df_ui_post_owned(sidebar_preview_done, job, sidebar_preview_job_release) != DD_OK)
-	{
-		uint32_t expected = request;
-		(void)sys_atomic_compare_exchange_u32(&preview_pending, &expected, 0);
-		df_log_once(df_cs("sidebar"), df_cs("Could not deliver a preview"));
 	}
 }
 
@@ -3729,40 +3777,37 @@ static void reply_preview(ui_reply* reply, const df_image* image, draw_texture_r
 	}
 }
 
-static void sidebar_preview(ui_reply* reply, dd_string path)
+static const df_image* request_sidebar_preview(dd_string path)
 {
+	state.wanted_preview = (df_preview_key){0};
 	if (path.len == 0 || state.vs == NULL || state.vs->item_index == NULL)
 	{
-		return;
+		return NULL;
 	}
-	const bool rotated = df_setting()->show_rotated;
-	if (df_text_ieq(state.preview_path, path) && state.preview_rotated == rotated)
+	state.wanted_preview = df_index_preview_key(state.vs->item_index, path);
+	if (state.wanted_preview.path.len == 0)
 	{
-		reply_preview(reply, state.preview, &state.preview_texture);
+		return NULL;
 	}
-	else if (sys_atomic_load_u32(&preview_pending) == 0)
+	if (df_preview_key_eq(state.preview_key, state.wanted_preview))
 	{
-		df_sidebar_preview_job* job = dd_alloc(df_alloc(), sizeof *job);
-		if (job != NULL)
+		return state.preview;
+	}
+	else if (state.preview_pending == 0)
+	{
+		if (++preview_request == 0)
 		{
-			if (++preview_request == 0)
-			{
-				++preview_request;
-			}
-			*job = (df_sidebar_preview_job){.index = state.vs->item_index,
-			                                .path = path,
-			                                .request = preview_request,
-			                                .show_rotated = rotated};
-			sys_atomic_store_u32(&preview_pending, job->request);
-			if (df_async_post_owned(DF_QUEUE_THUMBNAIL_DECODE, sidebar_preview_load, job,
-			                        sidebar_preview_job_release) == DD_OK)
-			{
-				return;
-			}
-			sys_atomic_store_u32(&preview_pending, 0);
+			++preview_request;
 		}
-		df_log_once(df_cs("sidebar"), df_cs("Could not queue a preview"));
+		state.preview_pending = preview_request;
+		df_index_request_preview(state.wanted_preview, preview_request, sidebar_preview_done);
 	}
+	return NULL;
+}
+
+static void sidebar_preview(ui_reply* reply, dd_string path)
+{
+	reply_preview(reply, request_sidebar_preview(path), &state.preview_texture);
 }
 
 static void tooltip_line(ui_reply* reply, dd_string line)
@@ -3773,11 +3818,12 @@ static void tooltip_line(ui_reply* reply, dd_string line)
 
 static void tooltip_total(ui_reply* reply, dd_string label, df_count_and_size total)
 {
-	char buf[128];
-	const dd_string text = format_total_text(total, false, dd_slice_of(buf, sizeof buf));
+	char buf[64];
 	tooltip_line(reply, label);
-	(void)ui_reply_detail(reply, df_cs(": "));
-	(void)ui_reply_detail(reply, text);
+	(void)ui_reply_detail(reply, df_cs("\t"));
+	(void)ui_reply_detail(reply, sidebar_format_count((int64_t)total.count, dd_slice_of(buf, sizeof buf)));
+	(void)ui_reply_detail(reply, df_cs("\t"));
+	(void)ui_reply_detail(reply, sidebar_format_bytes(total.size, dd_slice_of(buf, sizeof buf)));
 }
 
 static void tooltip_breakdown(ui_reply* reply, const df_file_group_histogram* summary)
@@ -3826,7 +3872,7 @@ static uint32_t handle_row_tooltip(uint64_t item_key, ui_reply* reply)
 					(void)ui_reply_detail(reply, df_cs("\n"));
 				}
 				(void)ui_reply_detail(reply, labels[i]);
-				(void)ui_reply_detail(reply, df_cs(": "));
+				(void)ui_reply_detail(reply, df_cs("\t"));
 				(void)ui_reply_detail(reply, values[i]);
 				first = false;
 			}
@@ -3894,6 +3940,7 @@ static uint32_t handle_pie_tooltip(ui_reply* reply)
 		tooltip_line(reply, df_tt(DF_T_OPTIONS_TITLE));
 		uint8_t hint[128];
 		tooltip_line(reply, sidebar_command_hint(DF_CMD_OPTIONS, dd_slice_of(hint, sizeof hint)));
+		sidebar_preview(reply, ft.representative_path);
 		return UI_ANSWERED;
 	}
 
@@ -3914,6 +3961,7 @@ static uint32_t handle_pie_tooltip(ui_reply* reply)
 			                                dd_slice_of((uint8_t*)out_b, sizeof out_b));
 			(void)ui_reply_text(reply, dn);
 			(void)ui_reply_detail(reply, txt);
+			sidebar_preview(reply, e->picture);
 			return UI_ANSWERED;
 		}
 	}
@@ -4100,16 +4148,12 @@ static uint32_t handle_history_tooltip(ui_reply* reply)
 	char c2[64];
 	const dd_string n1 = sidebar_format_count(dc.created, dd_slice_of(c1, sizeof c1));
 	const dd_string n2 = sidebar_format_count(dc.modified, dd_slice_of(c2, sizeof c2));
-	char detail[DF_LINE_CAP];
-	(void)ui_reply_detail(reply, df_tt(DF_T_COLLECTION_CONTAINS2));
-	tooltip_line(reply, n1);
-	(void)ui_reply_detail(reply, df_cs(" "));
-	(void)ui_reply_detail(reply, df_format2(df_tt(DF_T_ITEMS_CREATED_FMT), mname, df_cs(ybuf),
-	                                        dd_slice_of(detail, sizeof detail)));
-	tooltip_line(reply, n2);
-	(void)ui_reply_detail(reply, df_cs(" "));
-	(void)ui_reply_detail(reply, df_format2(df_tt(DF_T_ITEMS_MODIFIED_FMT), mname, df_cs(ybuf),
-	                                        dd_slice_of(detail, sizeof detail)));
+	(void)ui_reply_detail(reply, df_tt(DF_T_PROP_NAME_CREATED));
+	(void)ui_reply_detail(reply, df_cs("\t"));
+	(void)ui_reply_detail(reply, n1);
+	tooltip_line(reply, df_tt(DF_T_PROP_NAME_MODIFIED));
+	(void)ui_reply_detail(reply, df_cs("\t"));
+	(void)ui_reply_detail(reply, n2);
 	tooltip_line(reply, df_tt(DF_T_OPEN_CREATED_MODIFIED));
 	sidebar_preview(reply, state.history.rep_paths[state.history.hover_month]);
 	return UI_ANSWERED;
@@ -4180,6 +4224,13 @@ uint32_t df_sidebar_fn(void* app, ui_view* view, const ui_event* e, ui_reply* re
 	case UI_EV_CLOSED: df_sidebar_free_graphics_resources(); return UI_DONE;
 
 	case UI_EV_PRESS:
+		if (e->id >= ID_SIDE_HEAD && e->id < ID_SIDE_ROWS)
+		{
+			const uint32_t group = e->id >= ID_SIDE_TITLE ? e->id - ID_SIDE_TITLE : e->id - ID_SIDE_HEAD;
+			state.view.collapsed[group] = !state.view.collapsed[group];
+			sidebar_show_group(group);
+			return UI_DONE;
+		}
 		if (e->id == ID_SIDE_INDEXING)
 		{
 			df_frame_invoke(DF_CMD_OPTIONS);
@@ -4201,7 +4252,7 @@ uint32_t df_sidebar_fn(void* app, ui_view* view, const ui_event* e, ui_reply* re
 		break;
 
 	case UI_EV_OPEN:
-		if (e->id == ID_SIDE_ROWS && e->item != 0 && state.vs != NULL)
+		if (sidebar_list_id(e->id) && e->item != 0 && state.vs != NULL)
 		{
 			const df_sidebar_row* r = find_row_by_key(e->item);
 			if (r != NULL)
@@ -4213,7 +4264,7 @@ uint32_t df_sidebar_fn(void* app, ui_view* view, const ui_event* e, ui_reply* re
 		break;
 
 	case UI_EV_CONTEXT:
-		(void)ui_menu_show(view, DF_MENU_SIDEBAR, e->id, e->id == ID_SIDE_ROWS ? e->item : 0, e->in.point);
+		(void)ui_menu_show(view, DF_MENU_SIDEBAR, e->id, sidebar_list_id(e->id) ? e->item : 0, e->in.point);
 		return UI_DONE;
 
 	case UI_Q_MENU:
@@ -4362,9 +4413,19 @@ uint32_t df_sidebar_fn(void* app, ui_view* view, const ui_event* e, ui_reply* re
 		break;
 
 	case UI_Q_TOOLTIP:
-		if (e->id == ID_SIDE_ROWS)
+		state.wanted_preview = (df_preview_key){0};
+		if (sidebar_list_id(e->id))
 		{
 			return handle_row_tooltip(e->item, reply);
+		}
+		if (e->id == ID_SIDE_LINK_FAV_TAGS || e->id == ID_SIDE_LINK_EDIT_TAGS || e->id == ID_SIDE_LINK_CUSTOMISE)
+		{
+			const uint32_t label = e->id == ID_SIDE_LINK_CUSTOMISE                 ? DF_T_COMMAND_CUSTOMISE
+			                       : e->id == ID_SIDE_LINK_EDIT_TAGS               ? DF_T_CUSTOMISE_TAGS_TITLE
+			                       : df_setting()->sidebar.show_favorite_tags_only ? DF_T_COMMAND_ALL_TAGS
+			                                                                       : DF_T_COMMAND_FAVORITE_TAGS;
+			(void)ui_reply_text(reply, df_tt(label));
+			return UI_ANSWERED;
 		}
 		if (e->id == ID_SIDE_PIE)
 		{
@@ -4585,10 +4646,7 @@ uint32_t df_sidebar_fn(void* app, ui_view* view, const ui_event* e, ui_reply* re
 			const float scale = view->scale > 0.0f ? view->scale : 1.0f;
 			if (in->kind == UI_IN_WHEEL)
 			{
-				if (!history_pan_to(state.history.pan_years - (double)(in->delta.y * scale) / 120.0))
-				{
-					ui_tooltip_refresh(view, ID_SIDE_HISTORY);
-				}
+				(void)history_pan_to(state.history.pan_years - (double)(in->delta.y * scale) / 120.0);
 			}
 			else if (in->kind == UI_IN_POINTER_DOWN && in->button == UI_POINTER_LEFT)
 			{
@@ -4860,7 +4918,7 @@ void df_sidebar_reset(void)
 	{
 		return;
 	}
-	sys_atomic_store_u32(&preview_pending, 0);
+	state.preview_pending = 0;
 	sys_atomic_store_u32(&counts_pending, 0);
 	df_sidebar_free_graphics_resources();
 	if (state.face_overview != NULL)
@@ -4877,7 +4935,10 @@ void df_sidebar_reset(void)
 	{
 		df_image_release(state.globe.surface_original);
 	}
-	ui_unbind(&state.view.view, ID_SIDE_ROWS);
+	for (uint32_t i = 0; i < SIDE_GROUPS; ++i)
+	{
+		ui_unbind(&state.view.view, ID_SIDE_ROWS + i);
+	}
 	df_array_free(&state.rows);
 	df_array_free(&state.sections);
 	df_array_free(&state.drives);
@@ -4968,7 +5029,7 @@ void df_sidebar_populate_file_types_and_dates(df_view_state* s)
 	const df_index_histograms* histograms = df_index_state_histograms(s->item_index);
 	if (histograms != NULL)
 	{
-		pie_populate(&histograms->file_types);
+		pie_populate(histograms);
 		history_populate(&histograms->dates);
 		df_index_histograms_release(histograms);
 	}
@@ -4990,7 +5051,7 @@ void df_sidebar_populate(df_view_state* s)
 	const df_index_histograms* histograms = df_index_state_histograms(s->item_index);
 	if (histograms != NULL)
 	{
-		pie_populate(&histograms->file_types);
+		pie_populate(histograms);
 		history_populate(&histograms->dates);
 		df_array map_locs;
 		df_array_init(&map_locs, sizeof(df_map_location_area));
@@ -5153,7 +5214,7 @@ void df_sidebar_update_current_search(df_view_state* s)
 	}
 	if (changed)
 	{
-		ui_changed(&state.view.view, ID_SIDE_ROWS, 0);
+		sidebar_rows_changed();
 	}
 	if (history_set_current_search(&s->search))
 	{
@@ -5696,7 +5757,8 @@ static bool calendar_chart_begin(df_chart_surface* chart)
 	return true;
 }
 
-static void calendar_fill_face(df_chart_surface* chart, const ld_point pts[4], uint32_t color, uint16_t id)
+static void calendar_fill_face(df_chart_surface* chart, const ld_point pts[4], uint32_t color, uint16_t id,
+                               int32_t lift)
 {
 	const df_image* samples = chart->samples;
 	int32_t first_y = pts[0].y;
@@ -5706,7 +5768,8 @@ static void calendar_fill_face(df_chart_surface* chart, const ld_point pts[4], u
 		first_y = df_min_i32(first_y, pts[i].y);
 		last_y = df_max_i32(last_y, pts[i].y);
 	}
-	for (int32_t y = df_max_i32(0, first_y); y < df_min_i32(last_y, samples->pixels.height); ++y)
+	const int32_t end_y = df_min_i32(last_y, samples->pixels.height + lift);
+	for (int32_t y = df_max_i32(0, first_y); y < end_y; ++y)
 	{
 		const double mid = (double)y + 0.5;
 		double lo = (double)samples->pixels.width;
@@ -5724,13 +5787,17 @@ static void calendar_fill_face(df_chart_surface* chart, const ld_point pts[4], u
 		}
 		const int32_t first_x = df_max_i32(0, (int32_t)ceil(lo - 0.5));
 		const int32_t last_x = df_min_i32(samples->pixels.width - 1, (int32_t)floor(hi - 0.5));
-		uint32_t* line = (uint32_t*)(samples->pixels.pixels + (ptrdiff_t)y * samples->pixels.stride);
-		for (int32_t x = first_x; x <= last_x; ++x)
+		// Lift only the paint. The resting faces own the hits even where the highlight overlaps another month.
+		if (y >= lift)
 		{
-			line[x] = color;
+			uint32_t* line = (uint32_t*)(samples->pixels.pixels + (ptrdiff_t)(y - lift) * samples->pixels.stride);
+			for (int32_t x = first_x; x <= last_x; ++x)
+			{
+				line[x] = color;
+			}
 		}
 		// The upper-left subpixel owns the hit, not the blended fringe of a face.
-		if ((y % 2) == 0 && id != DF_CHART_SURFACE_NO_ID)
+		if (y < samples->pixels.height && (y % 2) == 0 && id != DF_CHART_SURFACE_NO_ID)
 		{
 			uint16_t* hits = chart->ids + (size_t)(y / 2) * (size_t)chart->extent.width;
 			for (int32_t x = first_x + first_x % 2; x <= last_x; x += 2)
@@ -5752,18 +5819,19 @@ static void calendar_chart_draw_cell(df_chart_surface* chart, const df_calendar_
 	{
 		return;
 	}
-	const int32_t bottom = (cell->cell.bottom - 1 - (cell->raised ? df_max_i32(0, style->lift) : 0)) * 2;
+	const int32_t lift = cell->raised ? df_max_i32(0, style->lift) * 2 : 0;
+	const int32_t bottom = (cell->cell.bottom - 1) * 2;
 	const int32_t top = bottom - df_max_i32(0, cell->height) * 2;
 	const uint32_t base = cell->color | UINT32_C(0xFF000000);
 	const ld_point cap[] = {{left, top}, {left + dx, top - dy}, {right + dx, top - dy}, {right, top}};
-	calendar_fill_face(chart, cap, bgra_lighten(base, 0.34f), cell->id);
+	calendar_fill_face(chart, cap, bgra_lighten(base, 0.34f), cell->id, lift);
 	if (top < bottom)
 	{
 		const int32_t edge = dx > 0 ? right : left;
 		const ld_point side[] = {{edge, top}, {edge + dx, top - dy}, {edge + dx, bottom - dy}, {edge, bottom}};
 		const ld_point front[] = {{left, top}, {right, top}, {right, bottom}, {left, bottom}};
-		calendar_fill_face(chart, side, dx > 0 ? bgra_darken(base, 0.52f) : bgra_lighten(base, 0.18f), cell->id);
-		calendar_fill_face(chart, front, bgra_darken(base, 0.10f), cell->id);
+		calendar_fill_face(chart, side, dx > 0 ? bgra_darken(base, 0.52f) : bgra_lighten(base, 0.18f), cell->id, lift);
+		calendar_fill_face(chart, front, bgra_darken(base, 0.10f), cell->id, lift);
 	}
 }
 
@@ -5927,7 +5995,7 @@ bool df_sidebar_test_faces_row_layout(struct df_view_state* s)
 	{
 		return false;
 	}
-	state.view.face_row.control.bounds = (ld_rectf){0.0f, 0.0f, 300.0f, 44.0f};
+	state.view.face_row.control.bounds = (ld_rectf){0.0f, 0.0f, 300.0f, DF_SIDEBAR_FACE_H};
 	ld_rectf parts[DF_FACE_ROW_CAP + 1];
 	const size_t n = face_row_parts(state.view.face_row.control.bounds, 4.0f, parts, DF_FACE_ROW_CAP + 1);
 	if (state.face_row.sources.count == 0)
@@ -5935,6 +6003,33 @@ bool df_sidebar_test_faces_row_layout(struct df_view_state* s)
 		return n == 1 && parts[0].width > 0.0f && parts[0].height > 0.0f;
 	}
 	return n > 1 && parts[n - 1].width > 0.0f && parts[n - 1].height > 0.0f;
+}
+
+bool df_sidebar_test_calendar_hover(int32_t scale)
+{
+	// Keep the default eight-year range wider than the viewport so a full year can scroll.
+	sidebar_setup_history_geometry(scale, 96 * scale);
+	state.history.window_is_user_set = false;
+	history_populate(NULL);
+	const ld_size extent = history_pixel_extent();
+	const int32_t year = state.history.current_year - 2;
+	const ld_rect cell = history_month_bounds((ld_rect){0, 0, extent.width, extent.height}, year, 5);
+	state.view.history.pointer = (ld_pointf){(float)(cell.left + cell.right) / (2.0f * (float)scale),
+	                                         (float)(cell.bottom - 2) / (float)scale};
+	state.view.history.inside = 1;
+	const int32_t index = 2 * DF_HIST_COLS + 5;
+	if (!history_rebuild(extent, (float)scale) || state.history.hover_month != index ||
+	    history_month_at(state.view.history.pointer, (float)scale) != index)
+	{
+		return false;
+	}
+	history_populate(NULL);
+	if (!history_rebuild(extent, (float)scale) || state.history.hover_month != index)
+	{
+		return false;
+	}
+	return history_pan_to(state.history.pan_years - 1.0) && history_rebuild(extent, (float)scale) &&
+	       state.history.hover_month == index + DF_HIST_COLS && !state.history.retest_hover;
 }
 
 bool df_sidebar_test_calendar_pan(struct dd_test* t, struct df_view_state* s, int32_t scale)
@@ -6263,6 +6358,12 @@ dd_string df_sidebar_face_row_hint_for_test(ld_rectf bounds, ld_pointf pt, dd_sl
 size_t df_sidebar_row_count_for_test(void)
 {
 	return state.rows.count;
+}
+
+dd_string df_sidebar_preview_for_test(dd_string path)
+{
+	(void)request_sidebar_preview(path);
+	return state.preview != NULL ? state.preview_key.path : df_string_empty();
 }
 
 dd_string df_sidebar_row_key_for_test(size_t i)

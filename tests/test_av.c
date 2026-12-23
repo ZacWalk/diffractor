@@ -27,6 +27,7 @@
 #include "model_faces.h"
 #include "model_property.h"
 #include "model_search.h"
+#include "ui_music.h"
 
 #include "libdesktop/draw/surface.h"
 #include "libdesktop/draw/textures.h"
@@ -491,11 +492,92 @@ static void should_time_visualizer_independently_of_refresh_rate(dd_test* t)
 	quiet.time = 0.020;
 	df_av_visualizer_test_push_frame(&storage->visualizer, &loud);
 	df_av_visualizer_test_push_frame(&storage->visualizer, &quiet);
-	(void)df_av_visualizer_step(&storage->visualizer, 0.0);
+	// A second screen must not spend the next beat or advance the smoothing twice.
+	DD_EXPECT(t, !df_av_visualizer_step(&storage->visualizer, 0.0));
+	DD_EXPECT(t, !df_av_visualizer_step(&storage->visualizer, 0.005));
+	(void)df_av_visualizer_step(&storage->visualizer, 0.025);
 	const df_av_visualizer_frame current = df_av_visualizer_test_current_frame(&storage->visualizer);
 	df_expect_bool_eq(t, true, current.data[0][8] > 0,
 	                  "visualizer preserves a transient between presentation frames", __FILE__, __LINE__);
+	(void)df_av_visualizer_step(&storage->visualizer, 0.025);
+	DD_EXPECT(t, storage->visualizer.current.data[0][8] == current.data[0][8]);
+	for (int32_t i = 1; i <= 180; ++i)
+	{
+		(void)df_av_visualizer_step(&storage->visualizer, 0.025 + (double)i / 120.0);
+	}
+	DD_EXPECT(t, storage->visualizer.current.data[0][8] == 0);
 	dd_free(t->alloc, storage, sizeof *storage);
+}
+
+// MP3 decoding fills a second ahead. At 120 Hz a paint must not spend one FFT window per refresh.
+static void should_time_visualizer_to_mp3_playback(dd_test* t)
+{
+	uint8_t path_buf[DF_PATH_CAP];
+	const dd_string path = test_file_path(df_cs("Colorblind.mp3"), dd_slice_of(path_buf, sizeof path_buf));
+	df_av_session* ses = df_make_test_session(NULL, NULL, NULL, NULL);
+	if (!DD_EXPECT(t, ses != NULL))
+	{
+		return;
+	}
+	if (DD_EXPECT(t, df_av_session_open(ses, path, df_files_file_type_from_name(path), 0.0, true, -1, -1, false,
+	                                   false, false, false, NULL, NULL, NULL)))
+	{
+		df_audio_info fmt;
+		df_audio_info_init(&fmt);
+		fmt.channel_layout = df_av_get_def_channel_layout(2);
+		fmt.sample_fmt = DF_AUDIO_SAMPLE_SIGNED_16BIT;
+		fmt.sample_rate = 48000;
+		df_audio_buffer playback;
+		df_audio_buffer vis;
+		df_audio_buffer_init_empty(&playback);
+		df_audio_buffer_init_empty(&vis);
+		df_audio_buffer_init(&playback, &fmt);
+		df_audio_buffer_init(&vis, &fmt);
+		for (int32_t i = 0; i < 200 && df_audio_buffer_seconds(&playback) < 0.9; ++i)
+		{
+			df_av_session_process_io(ses, no_wake, NULL, no_wake, NULL);
+			df_av_session_process_audio(ses, &playback, &vis, no_wake, NULL);
+		}
+		const dd_view_u8 pcm = df_audio_buffer_cdata(&vis);
+		const dd_view_i16 stereo = {(const int16_t*)pcm.p, pcm.len / sizeof(int16_t)};
+		df_av_visualizer* bars = dd_alloc(t->alloc, sizeof *bars);
+		if (DD_EXPECT(t, bars != NULL))
+		{
+			df_av_visualizer_init(bars);
+			const size_t used = df_av_visualizer_update(bars, stereo, 48000, df_audio_buffer_start_time(&vis));
+			DD_EXPECT(t, used >= 40000u);
+			const double base = df_audio_buffer_start_time(&playback);
+			bool aligned = true;
+			for (size_t played = 0; played < used; played += 400u)
+			{
+				(void)df_av_visualizer_step(bars, base + (double)played / 48000.0);
+				const size_t due = (played + DF_AV_FFT_BUFFER_SIZE / 2u) / DF_AV_FFT_BUFFER_SIZE;
+				aligned = aligned && bars->count == used / DF_AV_FFT_BUFFER_SIZE - due;
+			}
+			DD_EXPECT(t, aligned);
+			dd_free(t->alloc, bars, sizeof *bars);
+		}
+		df_audio_buffer_free(&playback);
+		df_audio_buffer_free(&vis);
+		df_audio_info_free(&fmt);
+		df_av_session_close(ses, false);
+	}
+	df_av_session_release(ses);
+}
+
+// A large preview used to stretch the spectrum edge to edge and tiny peaks filled half its height.
+static void should_fit_visualizer_and_keep_quiet_sounds_low(dd_test* t)
+{
+	const ld_rect large = df_music_visualizer_band((ld_rect){10, 20, 1930, 1100});
+	const ld_rect wide = df_music_visualizer_band((ld_rect){0, 0, 3840, 2160});
+	const ld_rect small = df_music_visualizer_band((ld_rect){0, 0, 500, 300});
+	DD_EXPECT(t, large.left + large.right == 1940 && large.top + large.bottom == 1120);
+	DD_EXPECT(t, large.right - large.left == wide.right - wide.left && large.right - large.left < 960);
+	DD_EXPECT(t, small.left > 0 && small.top > 0 && small.right < 500 && small.bottom < 300);
+	DD_EXPECT(t, (large.right - large.left) == 2 * (small.right - small.left));
+	DD_EXPECT(t, (large.bottom - large.top) == 2 * (small.bottom - small.top));
+	DD_EXPECT(t, df_music_visualizer_level(0, 0) == 0.0f && df_music_visualizer_level(5, 31) < 0.1f);
+	DD_EXPECT(t, df_music_visualizer_level(5, 0) > 0.0f && df_music_visualizer_level(250, 0) > 0.7f);
 }
 
 // MEDIA-007 - the frequency table is one immutable object. The old constructor rewrote the shared
@@ -1932,10 +2014,8 @@ static void count_wake_cb(void* ctx)
 	*wakes += 1;
 }
 
-// The presenter is the only thing that frees a place in the frame queue, so taking a frame wakes the decode
-// thread. Without it a stream with no audio - whose interleaved packets would otherwise wake it - waited out
-// the decode thread's poll with its queue running dry: three 4K frames last 50 ms at 60 fps, as long as the
-// poll itself.
+// Taking a frame wakes the decode thread. Without it a silent stream waited out the decode thread's poll
+// with its queue running dry: three 4K frames last 50 ms at 60 fps, as long as the poll itself.
 static void should_wake_the_decoder_when_the_presenter_takes_a_frame(dd_test* t)
 {
 	uint8_t path_buf[DF_PATH_CAP];
@@ -3790,6 +3870,63 @@ static bool write_interlaced_clip(dd_string path, int32_t width, int32_t height,
 	return ok;
 }
 
+// A busy collection's UI can leave the bounded frame queue full beyond the pictures' playback times.
+static void should_decode_past_late_frames_while_the_presenter_is_busy(dd_test* t)
+{
+	uint8_t path_buf[DF_PATH_CAP];
+	const dd_string path = df_test_temps_next_path(df_cs(".mkv"), dd_slice_of(path_buf, sizeof path_buf));
+	const bool written = write_interlaced_clip(path, 32, 24, 60, AV_FIELD_PROGRESSIVE, AVCOL_SPC_BT709,
+	                                           AVCOL_RANGE_MPEG);
+	if (!DD_EXPECT(t, written))
+	{
+		return;
+	}
+	df_av_session* ses = df_make_test_session(NULL, NULL, NULL, NULL);
+	if (!DD_EXPECT(t, ses != NULL))
+	{
+		return;
+	}
+	const bool opened = df_av_session_open(ses, path, df_files_file_type_from_name(path), 0.0, true, -1, -1, false,
+	                                       false, false, true, NULL, NULL, NULL);
+	df_expect_bool_eq(t, true, opened, "the synthetic 25 fps clip opens", __FILE__, __LINE__);
+	if (opened)
+	{
+		prime_video_only_session(ses, 8);
+		(void)df_av_session_update_for_present(ses, df_av_now(), NULL);
+		prime_video_only_session(ses, 8);
+		sys_sleep_ms(800);
+		prime_video_only_session(ses, 8);
+		const double now = df_av_now();
+		const double clock = df_av_session_pos(ses, now);
+		(void)df_av_session_update_for_present(ses, now, NULL);
+		const double shown = df_av_session_time(ses);
+		df_expect_bool_eq(t, true, fabs(shown - clock) <= 0.04,
+		                  "decoding catches the clock without waiting for a UI turn to release old frames", __FILE__,
+		                  __LINE__);
+		sys_sleep_ms(1100);
+		prime_video_only_session(ses, 8);
+		const double resumed_now = df_av_now();
+		const double resumed_clock = df_av_session_pos(ses, resumed_now);
+		(void)df_av_session_update_for_present(ses, resumed_now, NULL);
+		df_expect_bool_eq(t, true, fabs(df_av_session_time(ses) - resumed_clock) <= 0.04,
+		                  "a longer UI stall does not rewind the silent clock behind discarded pictures", __FILE__,
+		                  __LINE__);
+		const double paused_picture = df_av_session_time(ses);
+		df_av_session_set_state(ses, DF_AV_PLAY_PAUSED);
+		prime_video_only_session(ses, 8);
+		(void)df_av_session_update_for_present(ses, df_av_now(), NULL);
+		df_expect_bool_eq(t, true, fabs(paused_picture - df_av_session_time(ses)) < 0.000001,
+		                  "pausing keeps the shown picture", __FILE__, __LINE__);
+		df_av_session_seek(ses, 0.2, true, false);
+		prime_video_only_session(ses, 8);
+		(void)df_av_session_update_for_present(ses, df_av_now(), NULL);
+		df_expect_bool_eq(t, true, fabs(df_av_session_time(ses) - 0.2) <= 0.04,
+		                  "a paused scrub still lands on its requested picture", __FILE__, __LINE__);
+	}
+	df_av_session_close(ses, false);
+	df_av_session_release(ses);
+}
+
 // Interlaced video plays each field as a picture of its own, in turn, a field period apart - fifty a second
 // from 25 frames - as the camera took them, and none shows the comb of two instants woven together.
 static void should_play_each_field_of_interlaced_video(dd_test* t)
@@ -5330,6 +5467,8 @@ static const dd_test_case av_cases[] = {
 	{"Should lay out an endpoint by its channel count", should_lay_out_an_endpoint_by_its_channel_count},
 	{"Should hand an endpoint the samples it has room for", should_hand_an_endpoint_the_samples_it_has_room_for},
 	{"Should time visualizer independently of refresh rate", should_time_visualizer_independently_of_refresh_rate},
+	{"Should time visualizer to MP3 playback", should_time_visualizer_to_mp3_playback},
+	{"Should fit visualizer and keep quiet sounds low", should_fit_visualizer_and_keep_quiet_sounds_low},
 	{"Should share one immutable visualizer frequency table", should_share_one_immutable_visualizer_frequency_table},
 	{"Should keep visualizer frequency bins stable across sessions",
 	 should_keep_visualizer_frequency_bins_stable_across_sessions},
@@ -5369,6 +5508,8 @@ static const dd_test_case av_cases[] = {
 	{"Should open a session without its audio", should_open_a_session_without_its_audio},
 	{"Should wake the decoder when the presenter takes a frame",
 	 should_wake_the_decoder_when_the_presenter_takes_a_frame},
+	{"Should decode past late frames while the presenter is busy",
+	 should_decode_past_late_frames_while_the_presenter_is_busy},
 	{"Should decode queued packets without waiting on the reader",
 	 should_decode_queued_packets_without_waiting_on_the_reader},
 	{"Should present the nearest frame when the clock passes several",

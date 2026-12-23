@@ -9,6 +9,7 @@
 // presentation state for the opened display.
 
 #include "model_display.h"
+#include "libdesktop/text/buffer.h"
 #include "app_text.h"
 
 #include "app.h"
@@ -102,6 +103,7 @@ static void display_state_release_cb(df_shared* s)
 	}
 	df_tracker_channel_mix_free(&d->tracker_mix);
 	df_av_media_info_free(&d->player_media_info);
+	if (d->preview_buffer != NULL) txt_buffer_destroy(d->preview_buffer, df_alloc());
 	df_array_free(&d->selected_item_data);
 	if (d->has_document)
 	{
@@ -891,6 +893,8 @@ typedef struct df_load_item_data_msg
 	bool text_allowed;
 	df_array data; /* uint8_t */
 	df_document_text text;
+	uint64_t size;
+	dd_status status;
 } df_load_item_data_msg;
 
 /* The read's end, delivered or dropped: it lets go of the loading hold its post took, too. */
@@ -910,6 +914,8 @@ static void load_item_data_ui(void* block)
 	df_display_state* d = msg->display;
 	df_array_free(&d->selected_item_data);
 	d->selected_item_data = msg->data;
+	d->preview_size = msg->size;
+	d->preview_status = msg->status;
 	df_array_init(&msg->data, sizeof(uint8_t)); /* moved out: the release skips it */
 	if (d->has_document)
 	{
@@ -931,19 +937,23 @@ static void load_item_data_worker(void* block)
 
 	sys_file f;
 	const sys_open_mode mode = {SYS_ACCESS_READ, SYS_OPEN_EXISTING, SYS_SHARE_ALL, 0, true};
-	if (sys_file_open(msg->path, mode, &f, NULL) == DD_OK)
+	msg->status = sys_file_open(msg->path, mode, &f, NULL);
+	if (msg->status == DD_OK)
 	{
-		uint64_t fsize = 0;
-		if (sys_file_size(&f, &fsize, NULL) == DD_OK)
+		msg->status = sys_file_size(&f, &msg->size, NULL);
+		if (msg->status == DD_OK && msg->size != 0)
 		{
-			const size_t to_read = fsize > one_meg ? one_meg : (size_t)fsize;
-			if (to_read > 0 && df_array_reserve(&msg->data, to_read) == DD_OK)
+			const size_t to_read = msg->size > one_meg ? one_meg : (size_t)msg->size;
+			msg->status = df_array_reserve(&msg->data, to_read);
+			if (msg->status == DD_OK)
 			{
 				size_t got = 0;
 				const dd_slice_u8 slice = {msg->data.p, to_read};
-				if (sys_file_read_at(&f, 0, slice, &got, NULL) == DD_OK)
+				msg->status = sys_file_read_at(&f, 0, slice, &got, NULL);
+				if (msg->status == DD_OK)
 				{
 					msg->data.count = got;
+					if (got != to_read) msg->status = DD_CHANGED;
 				}
 			}
 		}
@@ -951,7 +961,10 @@ static void load_item_data_worker(void* block)
 	}
 
 	const dd_view_u8 bytes = df_array_bytes(&msg->data);
-	(void)df_decode_document(bytes, sys_path_extension(msg->path), msg->text_allowed, &msg->text);
+	if (msg->status == DD_OK)
+	{
+		msg->status = df_decode_document(bytes, sys_path_extension(msg->path), msg->text_allowed, &msg->text);
+	}
 
 	/* Refused, the read is released: the UI cannot take it. */
 	(void)df_ui_post_owned(load_item_data_ui, msg, load_item_data_release);
@@ -1532,8 +1545,8 @@ void df_display_state_populate(df_display_state* self, df_view_state* state)
 
 		df_item* neighbors[3] = {
 			item1,
-			df_view_state_next_item(state, false, false),
-			df_view_state_next_item(state, true, false),
+			df_view_state_next_item(state, false),
+			df_view_state_next_item(state, true),
 		};
 		for (size_t idx = 0; idx < 3; ++idx)
 		{
