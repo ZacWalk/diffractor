@@ -14,6 +14,8 @@
 #include "app_settings.h"
 #include "av_format_internal.h"
 #include "df_shared_slot_internal.h"
+#include "libdesktop/platform/image.h"
+#include "libdesktop/platform/system.h"
 #include "libdesktop/sys/atomic.h"
 #include "libdesktop/sys/time.h"
 #include "model.h"
@@ -1036,7 +1038,15 @@ bool df_av_session_process_video(df_av_session* ses, df_av_wake_fn wake_reader, 
 			break;
 		}
 
+		/* While playing, pictures already late leave the decoder before they are copied or converted, so a decode
+		   that falls behind catches up rather than showing every picture late. */
+		double deadline = NAN;
+		if (session_can_drop_late_video_frames(ses))
+		{
+			deadline = df_av_session_pos(ses, df_av_now());
+		}
 		sys_mutex_lock_shared(&ses->decoder_rw);
+		df_av_format_decoder_set_video_deadline(ses->decoder, deadline, df_av_session_seek_generation(ses));
 		df_av_format_decoder_receive_frames(ses->decoder, &ses->video_packets, &ses->video_frames);
 		sys_mutex_unlock_shared(&ses->decoder_rw);
 
@@ -1740,65 +1750,56 @@ void df_av_session_mark_presented(df_av_session* ses, double time_now)
 	sys_mutex_unlock_exclusive(&ses->timing_mutex);
 }
 
+static void release_texture_frame(const void* owner)
+{
+	df_image_release(owner);
+}
+
 df_render_valid df_av_session_update_texture(df_av_session* ses, draw_textures* textures, draw_texture_ref* tex_ref)
 {
-	sys_mutex_lock_exclusive(&ses->presentation_mutex);
-
-	df_render_valid result = DF_RENDER_VALID;
-	const df_av_frame* vf = ses->frame;
-
-	if (vf != NULL && textures != NULL && tex_ref != NULL)
+	if (textures == NULL || tex_ref == NULL)
 	{
-		if (df_av_frame_surface(vf) == NULL)
-		{
-			/* A hardware frame without a CPU surface: draw_textures takes pixels, not D3D11 textures, so the decode
-			   thread is asked to download its frames. */
-			df_av_frame_request_cpu_frames(vf);
-		}
-		else
-		{
-			const double time = df_av_frame_time(vf);
-			const dd_image_view* existing = draw_textures_get(textures, *tex_ref);
-			const bool needs_render = (tex_ref->generation == 0) ||
-			                          df_should_upload_video_frame(&ses->last_texture, *tex_ref, existing != NULL,
-			                                                       time);
-
-			if (needs_render)
-			{
-				const dd_image_view view = df_av_frame_image_view(vf);
-				bool ok = false;
-				bool created = false;
-
-				if (existing != NULL && existing->width == view.width && existing->height == view.height &&
-				    existing->format == view.format)
-				{
-					ok = (draw_textures_replace(textures, *tex_ref, view) == DD_OK);
-				}
-				else
-				{
-					draw_textures_remove(textures, *tex_ref);
-					*tex_ref = (draw_texture_ref){0, 0};
-					ok = (draw_textures_put(textures, view, tex_ref) == DD_OK);
-					created = ok;
-				}
-
-				if (ok)
-				{
-					sys_mutex_lock_exclusive(&ses->timing_mutex);
-					ses->last_frame_time = time;
-					sys_mutex_unlock_exclusive(&ses->timing_mutex);
-
-					ses->last_texture.time = time;
-					ses->last_texture.destination = *tex_ref;
-
-					result = created ? DF_RENDER_INVALID : DF_RENDER_PRESENT;
-				}
-			}
-		}
+		return DF_RENDER_VALID;
 	}
 
-	sys_mutex_unlock_exclusive(&ses->presentation_mutex);
-	return result;
+	const bool exists = draw_textures_info(textures, *tex_ref) != NULL;
+	sys_mutex_lock_shared(&ses->presentation_mutex);
+	const df_av_frame* vf = ses->frame;
+	const df_image* picture = df_av_frame_surface(vf);
+	if (picture == NULL || (tex_ref->generation != 0 &&
+	                        !df_should_upload_video_frame(&ses->last_texture, *tex_ref, exists, df_av_frame_time(vf))))
+	{
+		sys_mutex_unlock_shared(&ses->presentation_mutex);
+		return DF_RENDER_VALID;
+	}
+	const double time = df_av_frame_time(vf);
+	dd_image_view view = picture->video == NULL ? df_av_frame_image_view(vf) : (dd_image_view){0};
+	(void)df_image_retain(picture);
+	sys_mutex_unlock_shared(&ses->presentation_mutex);
+
+	const draw_texture_ref previous = *tex_ref;
+	dd_status status = DD_UNSUPPORTED;
+	if (picture->video != NULL)
+	{
+		status = pf_video_surface_set_frame(textures, picture->video, picture->pixels.width, picture->pixels.height,
+		                                    picture, release_texture_frame, tex_ref);
+		if (status != DD_OK)
+		{
+			view = df_image_view(picture);
+		}
+	}
+	if (status != DD_OK && draw_textures_set_frame(textures, view, picture, release_texture_frame, tex_ref) != DD_OK)
+	{
+		df_image_release(picture);
+		df_log(df_cs("video"), df_cs("could not set the video texture"));
+		return DF_RENDER_VALID;
+	}
+	sys_mutex_lock_exclusive(&ses->timing_mutex);
+	ses->last_frame_time = time;
+	sys_mutex_unlock_exclusive(&ses->timing_mutex);
+	ses->last_texture.time = time;
+	ses->last_texture.destination = *tex_ref;
+	return exists && previous.generation == tex_ref->generation ? DF_RENDER_PRESENT : DF_RENDER_INVALID;
 }
 
 const df_image* df_av_session_frame_surface(df_av_session* ses, uint32_t* out_gen)
@@ -1866,6 +1867,7 @@ typedef struct df_av_player_cmd
 	int32_t video_track;
 	int32_t audio_track;
 	bool can_use_hw;
+	bool gpu_presentation;
 	bool use_last_played_pos;
 	bool has_start_at;
 	double start_at;
@@ -2111,8 +2113,9 @@ static void player_seek_impl(df_av_player* p, df_av_session* ses, double pos, bo
 
 static df_av_session* player_open_impl(df_av_player* p, dd_string path, df_file_type_ref file_type,
                                        double starting_position, bool auto_play, int32_t video_track,
-                                       int32_t audio_track, bool can_use_hw, bool use_last_played_pos, bool video_only,
-                                       sys_file* owned_file, const dd_file_reader* optional_reader,
+                                       int32_t audio_track, bool can_use_hw, bool gpu_presentation,
+                                       bool use_last_played_pos, bool video_only, sys_file* owned_file,
+                                       const dd_file_reader* optional_reader,
                                        struct df_rendered_audio_stream* rendered_stream,
                                        const df_subtitle_request* subtitles)
 {
@@ -2145,6 +2148,7 @@ static df_av_session* player_open_impl(df_av_player* p, dd_string path, df_file_
 
 	if (result != NULL)
 	{
+		result->decoder->gpu_presentation = gpu_presentation;
 		player_session_slot_store(&p->thread_session, result);
 	}
 
@@ -2824,6 +2828,7 @@ void df_av_player_open(df_av_player* player, const df_item* item, bool auto_play
 	cmd.video_track = video_track;
 	cmd.audio_track = audio_track;
 	cmd.can_use_hw = can_use_hw;
+	cmd.gpu_presentation = can_use_hw && pf_gpu_device() != NULL;
 	cmd.use_last_played_pos = use_last_played_pos;
 	cmd.has_start_at = has_start_at;
 	cmd.start_at = start_at;
@@ -3093,8 +3098,8 @@ bool df_av_player_run_queued_commands(df_av_player* player)
 			cmd.rendered_stream = NULL;
 			df_av_session* ses = player_open_impl(player, cmd.path, cmd.file_type, cmd.pos, cmd.auto_play,
 			                                      cmd.video_track, cmd.audio_track, cmd.can_use_hw,
-			                                      cmd.use_last_played_pos && !cmd.has_start_at, false, &cmd.owned_file,
-			                                      NULL, rs, cmd.subtitles);
+			                                      cmd.gpu_presentation, cmd.use_last_played_pos && !cmd.has_start_at,
+			                                      false, &cmd.owned_file, NULL, rs, cmd.subtitles);
 			if (ses != NULL && cmd.has_start_at)
 			{
 				player_seek_impl(player, ses, cmd.start_at, false);
@@ -3117,8 +3122,8 @@ bool df_av_player_run_queued_commands(df_av_player* player)
 			struct df_rendered_audio_stream* rs = cmd.rendered_stream;
 			cmd.rendered_stream = NULL;
 			df_av_session* ses = player_open_impl(player, cmd.path, cmd.file_type, cmd.pos, cmd.auto_play, -1, -1,
-			                                      false, false, false, NULL, cmd.has_reader ? &cmd.reader : NULL, rs,
-			                                      NULL);
+			                                      false, false, false, false, NULL, cmd.has_reader ? &cmd.reader : NULL,
+			                                      rs, NULL);
 			if (ses != NULL)
 			{
 				df_av_session_remembers_position(ses, false);

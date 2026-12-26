@@ -187,7 +187,7 @@ typedef struct df_movie_view_block
 	ui_number_state hold_value;
 	ui_label_state text_label;
 	char text_label_buf[DF_NAME_CAP];
-	ui_text_area_state text_edit;
+	ui_edit_state text_edit;
 	char text_edit_buf[DF_MOVIE_TEXT_CAP];
 	char text_edit_undo[4096];
 	ui_check_state stabilize_check;
@@ -212,11 +212,11 @@ static const ui_def movie_view_def[] = {
      .state = offsetof(df_movie_view_block, panel_scroll),
      .style = UI_SCROLL_VERTICAL,
      .children = 1},
-	{.kind = UI_COLUMN, .pad = 10, .gap = 8, .children = 15},
+	{.kind = UI_COLUMN, .pad = 10, .gap = DF_GAP_CONTROL, .children = 15},
 	{.kind = UI_COLUMN,
      .id = ID_INFO_PANEL,
      .pad = 8,
-     .gap = 4,
+     .gap = DF_GAP_COMPACT,
      .flags = UI_PANEL,
      .state = offsetof(df_movie_view_block, info_panel),
      .children = 2},
@@ -303,8 +303,9 @@ static const ui_def movie_view_def[] = {
      .state = offsetof(df_movie_view_block, text_label),
      .buffer = offsetof(df_movie_view_block, text_label_buf),
      .capacity = sizeof(((df_movie_view_block*)0)->text_label_buf)},
-	{.kind = UI_TEXT_AREA,
+	{.kind = UI_EDIT,
      .id = ID_TEXT_EDIT,
+     .style = UI_EDIT_MULTILINE,
      .label = DF_T_MOVIE_SCREEN_TEXT,
      .height = 76,
      .flags = UI_WRAP,
@@ -3562,7 +3563,7 @@ static void movie_ensure_texture(draw_texture_ref* tex_ref, const df_image* surf
 	const dd_image_view view = df_image_view(surface);
 	if (tex_ref->generation != 0)
 	{
-		const dd_image_view* existing = draw_textures_get(textures, *tex_ref);
+		const dd_image_view* existing = draw_textures_info(textures, *tex_ref);
 		if (existing && existing->width == view.width && existing->height == view.height &&
 		    existing->format == view.format)
 		{
@@ -4913,7 +4914,7 @@ static ld_rectf paint_preview_source(const ui_paint_event* p, const df_movie_fra
 			if (textures && df_av_session_update_texture(ps->session, textures, &ps->texture) != DF_RENDER_INVALID &&
 			    ps->texture.generation != 0)
 			{
-				const dd_image_view* iv = draw_textures_get(textures, ps->texture);
+				const dd_image_view* iv = draw_textures_info(textures, ps->texture);
 				const ld_size extent = clip->extent.width > 0
 				                           ? clip->extent
 				                           : (iv ? df_upright_movie_extent((ld_size){iv->width, iv->height},

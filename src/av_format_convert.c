@@ -14,6 +14,7 @@
 #include "app.h"
 #include "app_settings.h"
 #include "av_deinterlace.h"
+#include "libdesktop/platform/image.h"
 #include "libdesktop/sys/atomic.h"
 #include "libdesktop/sys/path.h"
 #include "libdesktop/text/compare.h"
@@ -357,6 +358,8 @@ struct df_av_scaler
 	size_t presentation_surface_count;
 	dd_arena scratch;
 	bool hw_download_failure_logged;
+	bool allow_gpu_conversion;
+	pf_tone_mapper* mapper;
 };
 
 df_av_scaler* df_av_scaler_create_in(const dd_allocator* alloc)
@@ -393,6 +396,7 @@ void df_av_scaler_destroy(df_av_scaler* self)
 		df_image_release(self->presentation_surfaces[i]);
 	}
 	dd_arena_free(&self->scratch);
+	pf_tone_mapper_destroy(self->mapper);
 	if (self->hdr_signal != NULL)
 	{
 		dd_free(alloc, self->hdr_signal, self->hdr_signal_cap * sizeof(uint16_t));
@@ -1243,6 +1247,41 @@ bool df_av_scaler_scale_surface(df_av_scaler* self, const df_image* surface_in, 
 	return false;
 }
 
+static bool gpu_convert_hdr(df_av_scaler* self, const AVFrame* frame, dd_yuv_matrix matrix, bool limited_range,
+                            const df_tone_map_lut* lut, dd_image_slice dst)
+{
+	const bool separate = frame->format == AV_PIX_FMT_YUV420P || frame->format == AV_PIX_FMT_YUV420P10LE ||
+	                      frame->format == AV_PIX_FMT_YUVJ420P;
+	if (!self->allow_gpu_conversion ||
+	    (!separate && frame->format != AV_PIX_FMT_NV12 && frame->format != AV_PIX_FMT_P010LE) ||
+	    frame->linesize[0] <= 0 || frame->linesize[1] <= 0 || (separate && frame->linesize[2] <= 0))
+	{
+		return false;
+	}
+	const pf_video_planes src = {.y = frame->data[0],
+	                             .u = frame->data[1],
+	                             .v = separate ? frame->data[2] : NULL,
+	                             .y_stride = frame->linesize[0],
+	                             .u_stride = frame->linesize[1],
+	                             .v_stride = frame->linesize[2],
+	                             .matrix = matrix,
+	                             .siting = df_av_chroma_siting(frame->chroma_location),
+	                             .limited_range = limited_range,
+	                             .ten_bit = frame->format == AV_PIX_FMT_YUV420P10LE ||
+	                                        frame->format == AV_PIX_FMT_P010LE};
+	const draw_tone_map map = df_tone_map_lut_view(lut);
+	if ((self->mapper != NULL || pf_tone_mapper_create(self->alloc, &self->mapper) == DD_OK) &&
+	    pf_tone_mapper_apply(self->mapper, &src, &map, dst) == DD_OK)
+	{
+		return true;
+	}
+	pf_tone_mapper_destroy(self->mapper);
+	self->mapper = NULL;
+	self->allow_gpu_conversion = false;
+	df_log(df_cs("gpu_convert_hdr"), df_cs("GPU tone mapping unavailable - converting in software"));
+	return false;
+}
+
 static bool convert_frame_into(df_av_scaler* self, const AVFrame* frame, dd_yuv_matrix matrix, bool limited_range,
                                df_image* surface_out)
 {
@@ -1253,7 +1292,8 @@ static bool convert_frame_into(df_av_scaler* self, const AVFrame* frame, dd_yuv_
 		if (lut != NULL)
 		{
 			const ld_size dims = {frame->width, frame->height};
-			const bool ok = convert_hdr(self, frame, lut, surface_out, dims, false);
+			const bool ok = gpu_convert_hdr(self, frame, matrix, limited_range, lut, surface_out->pixels) ||
+			                convert_hdr(self, frame, lut, surface_out, dims, false);
 			df_tone_map_lut_release(lut);
 			return ok;
 		}
@@ -1468,7 +1508,7 @@ static df_image* copy_to_p010(df_av_scaler* self, const AVFrame* frame, bool lim
 
 df_image* df_av_scaler_presentable_surface(df_av_scaler* self, const AVFrame* frame_in, double time,
                                            dd_orientation orientation, dd_yuv_matrix* out_matrix,
-                                           dd_chroma_siting* out_siting, const df_tone_map_lut** out_tone_map)
+                                           dd_chroma_siting* out_siting)
 {
 	if (out_matrix != NULL)
 	{
@@ -1477,10 +1517,6 @@ df_image* df_av_scaler_presentable_surface(df_av_scaler* self, const AVFrame* fr
 	if (out_siting != NULL)
 	{
 		*out_siting = DD_CHROMA_CENTRE;
-	}
-	if (out_tone_map != NULL)
-	{
-		*out_tone_map = NULL;
 	}
 	if (self == NULL || frame_in == NULL)
 	{
@@ -1516,37 +1552,20 @@ df_image* df_av_scaler_presentable_surface(df_av_scaler* self, const AVFrame* fr
 
 	const enum AVPixelFormat format = (enum AVPixelFormat)frame->format;
 
-	/* The YUV textures are 4:2:0 at an even size: D3D11 refuses NV12 and P010 any other way. */
+	/* Only SDR goes straight to a planar texture. HDR needs its cube before layer composition. */
 	const bool even = frame->width > 0 && frame->height > 0 && (frame->width % 2) == 0 && (frame->height % 2) == 0;
 
-	if (df_yuv_textures_allowed() && even)
+	if (df_yuv_textures_allowed() && even && !is_hdr(frame))
 	{
-		/* HDR planes go up only as P010 with the cube that maps them to SDR. Without a cube, for the
-		   rare 8-bit HDR stream, or on a device that samples no P010, the picture is tone mapped here,
-		   into BGRA, instead. */
-		const bool hdr = is_hdr(frame);
 		df_image* planes = NULL;
 
 		if (format == AV_PIX_FMT_YUV420P || format == AV_PIX_FMT_YUVJ420P || format == AV_PIX_FMT_NV12)
 		{
-			if (!hdr)
-			{
-				planes = copy_to_nv12(self, frame, limited_range, time, orientation);
-			}
+			planes = copy_to_nv12(self, frame, limited_range, time, orientation);
 		}
 		else if ((format == AV_PIX_FMT_YUV420P10LE || format == AV_PIX_FMT_P010LE) && df_render_p010_textures_enabled())
 		{
-			const df_tone_map_lut* lut = hdr ? tone_map_lut_for(frame) : NULL;
-			if (!hdr || lut != NULL)
-			{
-				planes = copy_to_p010(self, frame, limited_range, time, orientation);
-				if (planes != NULL && out_tone_map != NULL)
-				{
-					*out_tone_map = lut;
-					lut = NULL;
-				}
-			}
-			df_tone_map_lut_release(lut);
+			planes = copy_to_p010(self, frame, limited_range, time, orientation);
 		}
 
 		if (planes != NULL)
@@ -1970,46 +1989,166 @@ df_image* df_av_decode_still(dd_view_u8 data, ld_size max_dim, dd_string extensi
 
 /* ---- Decoder frame reception --------------------------------------------------------------------------------- */
 
-static void prepare_for_presentation(df_av_format_decoder* self, df_av_frame* frame)
+static bool prepare_presentation_scaler(df_av_format_decoder* self)
 {
-	if (frame->frm->hw_frames_ctx != NULL && !df_av_is_cpu_video_format(df_av_hw_surface_format(frame->frm)))
-	{
-		/* Shared with the renderer as it is, so only its tone mapping is made here. */
-		if (is_hdr(frame->frm))
-		{
-			df_tone_map_lut_release(frame->tone_map);
-			frame->tone_map = tone_map_lut_for(frame->frm);
-		}
-		return;
-	}
-
 	if (self->presentation_scaler == NULL)
 	{
 		self->presentation_scaler = df_av_scaler_create();
 		if (self->presentation_scaler == NULL)
 		{
-			return;
+			return false;
 		}
+		self->presentation_scaler->allow_gpu_conversion = self->allow_gpu_conversion;
+	}
+	return true;
+}
+
+/* The picture source shows for frame, made in memory and in the form the renderer uploads: source is frame's
+   own decoded picture, or a view of it already in memory. */
+static void present_from(df_av_format_decoder* self, df_av_frame* frame, const AVFrame* source)
+{
+	if (!prepare_presentation_scaler(self))
+	{
+		return;
 	}
 
 	dd_yuv_matrix matrix = DD_YUV_DEFAULT;
 	dd_chroma_siting siting = DD_CHROMA_CENTRE;
-	const df_tone_map_lut* lut = NULL;
-	df_image* surface = df_av_scaler_presentable_surface(self->presentation_scaler, frame->frm, frame->time,
-	                                                     frame->orientation, &matrix, &siting, &lut);
+	df_image* surface = df_av_scaler_presentable_surface(self->presentation_scaler, source, frame->time,
+	                                                     frame->orientation, &matrix, &siting);
 	if (surface == NULL)
 	{
-		df_tone_map_lut_release(lut);
 		return;
 	}
 
 	df_image_release(frame->surface);
 	frame->surface = surface;
 	df_tone_map_lut_release(frame->tone_map);
-	frame->tone_map = lut;
+	frame->tone_map = NULL;
 	frame->matrix = matrix;
 	frame->siting = siting;
-	av_frame_unref(frame->frm);
+}
+
+/* Reads the pending picture out of its staging copy, which the GPU has had since it was queued, and queues
+   it behind the pictures before it. */
+static void finish_download(df_av_format_decoder* self, df_av_queue* frames)
+{
+	df_av_frame* frame = self->download_pending;
+	if (frame == NULL)
+	{
+		return;
+	}
+	self->download_pending = NULL;
+
+	if (self->download_view == NULL)
+	{
+		self->download_view = av_frame_alloc();
+	}
+
+	AVFrame* view = self->download_view;
+	if (view != NULL && df_av_platform_download_map(&self->download, self->download_slot, frame->frm, view))
+	{
+		present_from(self, frame, view);
+		/* Unmap needs the decode device held by the original hardware frame. */
+		df_av_platform_download_unmap(&self->download, self->download_slot, frame->frm);
+		av_frame_unref(view);
+	}
+	else
+	{
+		present_from(self, frame, frame->frm);
+	}
+	if (frame->surface != NULL)
+	{
+		av_frame_unref(frame->frm);
+	}
+
+	(void)df_av_queue_push_frame(frames, frame);
+	df_av_frame_release(frame);
+}
+
+void df_av_decoder_drop_download(df_av_format_decoder* self)
+{
+	df_av_frame_release(self->download_pending);
+	self->download_pending = NULL;
+}
+
+static bool prepare_video_surface(df_av_format_decoder* self, df_av_frame* frame)
+{
+	const AVFrame* source = frame->frm;
+	if (!self->gpu_presentation || source->format != AV_PIX_FMT_D3D11 || frame->orientation > DD_ORIENTATION_TOP_LEFT)
+	{
+		return false;
+	}
+	const bool hdr = is_hdr(source);
+	const df_tone_map_lut* lut = hdr ? tone_map_lut_for(source) : NULL;
+	if (hdr && lut == NULL)
+	{
+		return false;
+	}
+	const draw_tone_map map = df_tone_map_lut_view(lut);
+	bool limited = true;
+	df_av_frame_color_space(source, &frame->matrix, &limited);
+	frame->siting = df_av_chroma_siting(source->chroma_location);
+	pf_video_surface* video = NULL;
+	const dd_status status = pf_video_surface_create(df_alloc(), source->data[0], (uint32_t)(uintptr_t)source->data[1],
+	                                                 source->width, source->height, frame->matrix, frame->siting,
+	                                                 limited, hdr ? &map : NULL, &video);
+	df_tone_map_lut_release(lut);
+	if (status != DD_OK)
+	{
+		return false;
+	}
+	df_image* image = df_image_from_video(video, source->width, source->height);
+	if (image == NULL)
+	{
+		return false;
+	}
+	image->timestamp = image_timestamp_from_seconds(frame->time);
+	image->orientation = frame->orientation;
+	frame->surface = image;
+	return true;
+}
+
+/* A progressive hardware picture stays on the GPU when possible, otherwise pipeline its download. In both
+   cases finish an older pending picture first. Interlaced pictures need their fields in memory immediately. */
+static bool queue_hardware_picture(df_av_format_decoder* self, df_av_frame* frame, df_av_queue* frames)
+{
+	if (frame->frm->hw_frames_ctx == NULL || df_av_is_interlaced(frame->frm))
+	{
+		return false;
+	}
+
+	df_av_frame_release(self->field_history);
+	self->field_history = NULL;
+	self->field_history_gen = frame->gen;
+
+	if (prepare_video_surface(self, frame))
+	{
+		av_frame_unref(frame->frm);
+		finish_download(self, frames);
+		(void)df_av_queue_push_frame(frames, frame);
+		df_av_frame_release(frame);
+		return true;
+	}
+
+	/* A picture from another pool may remake the ring, so the one pending is read out first. */
+	const df_av_frame* pending = self->download_pending;
+	if (pending != NULL && pending->frm->hw_frames_ctx->data != frame->frm->hw_frames_ctx->data)
+	{
+		finish_download(self, frames);
+	}
+
+	const int32_t slot = df_av_platform_download_queue(&self->download, frame->frm);
+	if (slot < 0)
+	{
+		return false;
+	}
+
+	finish_download(self, frames);
+	self->download_pending = frame;
+	self->download_slot = slot;
+
+	return true;
 }
 
 static df_av_frame* prepare_fields(df_av_format_decoder* self, df_av_frame* frame, df_av_rational base)
@@ -2031,13 +2170,9 @@ static df_av_frame* prepare_fields(df_av_format_decoder* self, df_av_frame* fram
 		return NULL;
 	}
 
-	if (self->presentation_scaler == NULL)
+	if (!prepare_presentation_scaler(self))
 	{
-		self->presentation_scaler = df_av_scaler_create();
-		if (self->presentation_scaler == NULL)
-		{
-			return NULL;
-		}
+		return NULL;
 	}
 
 	/* The fields are made on the CPU, so a hardware frame comes into memory first. */
@@ -2083,7 +2218,6 @@ static df_av_frame* prepare_fields(df_av_format_decoder* self, df_av_frame* fram
 	df_image* surfaces[2] = {NULL, NULL};
 	dd_yuv_matrix matrices[2] = {DD_YUV_DEFAULT, DD_YUV_DEFAULT};
 	dd_chroma_siting sitings[2] = {DD_CHROMA_CENTRE, DD_CHROMA_CENTRE};
-	const df_tone_map_lut* luts[2] = {NULL, NULL};
 
 	for (int32_t field = 0; field < 2; ++field)
 	{
@@ -2091,7 +2225,6 @@ static df_av_frame* prepare_fields(df_av_format_decoder* self, df_av_frame* fram
 		if (!df_av_deinterlace_field(source, previous, field == 1, picture))
 		{
 			df_image_release(surfaces[0]);
-			df_tone_map_lut_release(luts[0]);
 			df_av_frame_release(second);
 			av_frame_free(&picture);
 			av_frame_free(&downloaded);
@@ -2099,13 +2232,10 @@ static df_av_frame* prepare_fields(df_av_format_decoder* self, df_av_frame* fram
 		}
 
 		surfaces[field] = df_av_scaler_presentable_surface(self->presentation_scaler, picture, target->time,
-		                                                   target->orientation, &matrices[field], &sitings[field],
-		                                                   &luts[field]);
+		                                                   target->orientation, &matrices[field], &sitings[field]);
 		if (surfaces[field] == NULL)
 		{
 			df_image_release(surfaces[0]);
-			df_tone_map_lut_release(luts[0]);
-			df_tone_map_lut_release(luts[field]);
 			df_av_frame_release(second);
 			av_frame_free(&picture);
 			av_frame_free(&downloaded);
@@ -2116,12 +2246,11 @@ static df_av_frame* prepare_fields(df_av_format_decoder* self, df_av_frame* fram
 	df_image_release(frame->surface);
 	frame->surface = surfaces[0];
 	df_tone_map_lut_release(frame->tone_map);
-	frame->tone_map = luts[0];
+	frame->tone_map = NULL;
 	frame->matrix = matrices[0];
 	frame->siting = sitings[0];
 
 	second->surface = surfaces[1];
-	second->tone_map = luts[1];
 	second->matrix = matrices[1];
 	second->siting = sitings[1];
 
@@ -2147,6 +2276,49 @@ static df_av_frame* prepare_fields(df_av_format_decoder* self, df_av_frame* fram
 	av_frame_free(&picture);
 	av_frame_free(&downloaded);
 	return second;
+}
+
+void df_av_format_decoder_set_video_deadline(df_av_format_decoder* self, double clock, int32_t gen)
+{
+	if (self == NULL)
+	{
+		return;
+	}
+	if (gen != self->video_deadline_gen)
+	{
+		self->video_kept_time = -INFINITY;
+	}
+	self->video_deadline = clock;
+	self->video_deadline_gen = gen;
+	if (isnan(clock) && self->video_context != NULL)
+	{
+		self->video_context->skip_frame = AVDISCARD_DEFAULT;
+	}
+}
+
+/* Whether frame, just out of the decoder, is let go before it is copied or converted: its time has passed on the
+   clock the decode keeps up with, and a picture was passed on within the last DF_AV_CATCH_UP_MAX_GAP. The decoder
+   skips the pictures no other refers to while those it makes are DF_AV_CATCH_UP_SKIP_LAG behind, and decodes all of
+   them again once one is on time. */
+static bool is_late_picture(df_av_format_decoder* self, const df_av_frame* frame, df_av_rational base)
+{
+	const double deadline = self->video_deadline;
+	if (isnan(deadline) || frame->gen != self->video_deadline_gen)
+	{
+		return false;
+	}
+
+	const double end = frame->time + 2.0 * df_av_decoder_field_period(self, frame->frm, base);
+	const bool late = end <= deadline;
+	self->video_context->skip_frame = (late && deadline - frame->time >= DF_AV_CATCH_UP_SKIP_LAG) ? AVDISCARD_NONREF
+	                                                                                              : AVDISCARD_DEFAULT;
+	if (late && frame->time - self->video_kept_time < DF_AV_CATCH_UP_MAX_GAP)
+	{
+		return true;
+	}
+
+	self->video_kept_time = frame->time;
+	return false;
 }
 
 static void receive_available_frames(df_av_format_decoder* self, AVCodecContext* ctx, df_av_pts_correction* pts,
@@ -2179,6 +2351,21 @@ static void receive_available_frames(df_av_format_decoder* self, AVCodecContext*
 
 		if (ctx == self->video_context)
 		{
+			if (is_late_picture(self, frame, base))
+			{
+				/* Nor is it there for the next frame's fields to be measured against. */
+				df_av_frame_release(self->field_history);
+				self->field_history = NULL;
+				df_av_frame_release(frame);
+				continue;
+			}
+
+			if (queue_hardware_picture(self, frame, frames))
+			{
+				continue;
+			}
+			finish_download(self, frames);
+
 			/* An interlaced frame is two pictures, shown in turn as the camera took them. */
 			df_av_frame* second = prepare_fields(self, frame, base);
 			if (second != NULL)
@@ -2190,7 +2377,11 @@ static void receive_available_frames(df_av_format_decoder* self, AVCodecContext*
 				continue;
 			}
 
-			prepare_for_presentation(self, frame);
+			present_from(self, frame, frame->frm);
+			if (frame->surface != NULL)
+			{
+				av_frame_unref(frame->frm);
+			}
 		}
 
 		(void)df_av_queue_push_frame(frames, frame);
@@ -2247,6 +2438,7 @@ void df_av_format_decoder_receive_frames(df_av_format_decoder* self, df_av_queue
 			avcodec_flush_buffers(c); /* reset for a later seek / replay */
 			if (c == self->video_context)
 			{
+				finish_download(self, frames);
 				df_av_frame_release(self->field_history);
 				self->field_history = NULL;
 			}
@@ -2279,8 +2471,11 @@ void df_av_format_decoder_receive_frames(df_av_format_decoder* self, df_av_queue
 		avcodec_flush_buffers(c);
 		if (c == self->video_context)
 		{
+			df_av_decoder_drop_download(self);
 			df_av_frame_release(self->field_history);
 			self->field_history = NULL;
+			self->video_kept_time = -INFINITY;
+			c->skip_frame = AVDISCARD_DEFAULT;
 		}
 		df_av_packet_release(packet);
 		return;
@@ -2303,6 +2498,13 @@ void df_av_format_decoder_receive_frames(df_av_format_decoder* self, df_av_queue
 		{
 			break;
 		}
+	}
+
+	/* With nothing more to decode for now, the pending picture would wait for packets that may be a while
+	   coming - a seek while paused waits on it. */
+	if (c == self->video_context && df_av_queue_is_empty(packets))
+	{
+		finish_download(self, frames);
 	}
 
 	df_av_packet_release(packet);

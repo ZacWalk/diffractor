@@ -146,6 +146,13 @@ size_t df_async_waiting(df_queue queue);
    count - is the caller's to settle. A heap block goes through df_ui_post_owned. */
 dd_status df_ui_post(df_task_fn* fn, dd_view_u8 payload);
 
+/* Like df_ui_post, for a payload that carries what a dropped post must release - a heap result, a retained
+   reference. An accepted post that will not run - a deferred one a test's mode change drops, or one the main window's
+   mailbox never handed over - invokes discard instead, with the copied payload, on whichever thread drops it: it
+   releases what the payload carries without touching views or UI state. A refusal leaves cleanup to the caller, as
+   df_ui_post's does; DD_INVALID_ARGUMENT for a null discard. Any thread. */
+dd_status df_ui_post_with_discard(df_task_fn* fn, dd_view_u8 payload, df_task_discard_fn* discard);
+
 /* Runs fn(block) on the UI thread and gives it the block, as df_async_post_owned does: when the post fails,
    release(block) runs on this thread before the call returns, and state the completion would have settled is still the
    caller's to settle. A deferred post a test's mode change drops is released, and so is one the main window's mailbox

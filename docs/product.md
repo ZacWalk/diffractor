@@ -100,11 +100,12 @@ face thumbnail or map location that opens a narrower search does not borrow the 
 
 A dialog's decision goes at its foot, after the fields and any warning, not among the choices in its body;
 the same decision keeps the same order across views, and its buttons stay in reach when the body scrolls.
-Diffractor's dialogs use an inset **Close** instead of a system title bar, at top right in the Copy to,
-Move to and Open with choosers and top left elsewhere. Drag unoccupied
-background to move the dialog; controls, editors, and lists keep their pointer actions. Close dismisses
-without choosing a footer action or cancelling background work. When Close is itself the acknowledgement,
-it keeps that result and appears only once. Menus and system pickers are unchanged.
+Diffractor's dialogs use an inset icon-only **Close** instead of a system title bar. Every drawn dialog
+puts its title at the top left and that Close at the top right. Drag unoccupied background to move the
+dialog; controls, editors, and lists keep their pointer actions. That caption Close dismisses without
+choosing a footer action or cancelling background work. A labelled acknowledgement such as **Close** is
+a footer decision, with the same result as Enter; a one-button message centres it there. Menus and system
+pickers are unchanged.
 
 A task panel identifies the target before its settings, and its status bar holds the task's main command. A
 bar short of room prefers whole controls and a More menu to clipped icons.
@@ -116,8 +117,10 @@ Resize; F11 is Fullscreen, and Shift+F11 [Show on another screen](#another-scree
 Ctrl+F2 names the one face of the picture or video shown or selected ([faces](faces.md#93-faces-on-a-picture)). A
 shortcut is available exactly when its command is. Ctrl+F4 closes the current view, respecting its unsaved changes, or
 leaves Fullscreen; in windowed Items it does nothing. F1 is About Diffractor, and Ctrl+F1 the keyboard reference.
-The keyboard reference labels its Keyboard and Action columns and marks each category with an icon, not an expander.
-About shows the app logo beside the name and version, with section headings aligned to the right of each column.
+Keyboard shortcuts opens on Basics. Choose a category on the left or search all categories by action or key.
+Clearing the search restores the category. Copy all shortcuts copies the complete reference, not just the matches.
+About puts release notes beside the version and build, then links to documentation, shortcuts and help. Sending
+diagnostic logs and donating are separate actions below the links.
 
 Enter opens a selected folder or takes a selection of photos, videos or sounds into Fullscreen. There it
 advances to the next listed item when the selection is all media. Enter opens the Open with chooser for
@@ -195,6 +198,9 @@ Entering with nothing selected temporarily selects the next item; leaving clears
 item is still selected alone. Two comparable pictures stay in comparison; a larger selection is shown as a collage.
 
 Each gallery group has a padded title and a trailing button that switches between thumbnails and detail rows.
+**K** shows Details for every group, or returns to thumbnails if all groups already show Details.
+**Highlight large items in yellow** tints file names according to size within each group. The smallest files
+keep their file-type colour, as do all files in a group of equal sizes.
 Details shows the file-type icon in the thumbnail slot whenever there is no thumbnail ready to draw.
 Its column headings stay visible while scrolling through that group. Select a heading to cycle its sort between
 the two directions and the default order, without changing other groups. Drag a Size, Dimensions, or Created
@@ -268,7 +274,8 @@ which sit in panels that wrap into as many columns as the available width allows
 
 The item list owns its filters, recursion, grouping, sorting, density and size controls. The filter box,
 thumbnail size, media type filters, recursion, totals and grouping sit in the status bar, in reach
-however far the list scrolls. Media type buttons count the unfiltered results and show which filters are active;
+however far the list scrolls. Thumbnails resize as you drag the slider, without reloading the list.
+Media type buttons count the unfiltered results and show which filters are active;
 the totals to their right count only what is displayed. The final button names the current grouping and opens
 the Group/Sort menu. Density is chosen per group. Optional query-specific rows head the results and only
 navigate or present: they change no grouping, sorting, focus or selection. The first of them, when there
@@ -300,6 +307,9 @@ Wheel and pinch routing are owned by [zoom.md](zoom.md#input).
 
 ## Options
 
+The **Language** menu offers English and the translations installed when Diffractor starts. If a translation
+cannot be loaded, the current language stays in use.
+
 Options is one page holding every setting the user can change. Each section has a full-width header with
 a blue icon, its name and a short description. Ordinary dividers stay neutral; orange marks actions that
 need extra attention, such as deleting face data.
@@ -311,12 +321,21 @@ need extra attention, such as deleting face data.
    saved at.
 5. **General**: application preferences, updates and crash reports, and advanced rendering and diagnostic settings.
 
-It scrolls as one page, with a centered content area and up to three columns of cards per section. Cards
-wrap in reading order as the window narrows. The page sits between a title bar with Close and
+It scrolls as one centered page. Cards stack independently in two columns, with more room for folder
+paths, favorite searches, playback and save quality. General fits up to three equal columns. Columns
+wrap below one another as the window narrows. The page sits between a title bar with Close and
 a status bar ending with Help, Cancel, and Save options and close. One command, Options (the cog, F6),
 opens it at the top from the Options menu, the sidebar's context menu, the cog starting Items' status
 bar and the sidebar's collection overview; only the sidebar's Customise sidebar link opens it at its
 Sidebar section.
+
+Checks start at the left of each form and long captions wrap beside the check. Other folders, Favorite
+Searches and Favorite Tags have full-width multiline editors. Enter one folder or search per line;
+separate tags with spaces and quote a tag containing spaces.
+
+**Leave out of On this day** hides items from the anniversary view when they are in a listed folder
+or its subfolders, or name a listed person. Enter one folder or person per line in the respective boxes.
+These filters do not change the collection, delete files or restrict searches you type.
 
 The Sidebar section writes the favorite searches a line each: the title in square brackets, then the search
 or folder in round ones, as `[Christmas](original:dec-25)`. A line of `#` and a space, with words after it or
@@ -435,12 +454,11 @@ results: "'abcdef:' isn't something Diffractor searches by, so it looked for 'be
 names an occasion offers its items too, where they add any: Also show items taken at Christmas (2,277)
 lists `christmas or original:christmas`.
 
-While the collection is read, a search of it that lists nothing says the collection is being read rather
-than that nothing was found. Items shows collection loading in an inset, padded blue panel, separate from
-ordinary search notices. While a profile reads its collection for the first time, the panel above
-Items' listing says so - "Reading your collection - 41,200 items so far. Folders open and play now;
-search, duplicates and the map fill in as it reads." - counting the items it has read, and goes once it
-has read them all; a profile that has read its collection once is not told again. Only a search of the
+An orange **Indexing** button heads the sidebar while the collection is indexed. It shows the percentage
+once the total is known, explains indexing on hover and opens Options when pressed. It disappears when done.
+On the first read only, a lightly tinted line above Items counts progress: "Reading your collection -
+41,200 items so far. You can keep browsing." On later reads, an empty collection search shows a blue
+notice explaining that the collection is still being read rather than saying nothing was found. Only a search of the
 collection meets the collection's edge, so only its empty listing says that search covers the
 collection's folders and offers to add more. A search for copies that lists nothing while the collection
 is still being compared - its checksums and picture likenesses still being worked out - says copies are
@@ -475,10 +493,13 @@ chart, map, calendar and face previews show theirs at once, but for the button o
 bubble that is up follows the pointer onto the next target at once, without waiting again, and refreshing a visible
 bubble does not hide it.
 
+**Refresh** (F5) reloads the current search without navigating away.
+
 The sidebar lists the favorite searches first, as many as there are, in the order Options gives them. A heading starts a
 group under a rule: it is not a search, so it has no total, opens nothing and the keyboard passes over it, and one with
 no words is the rule alone. A favorite shows only with a title and a search. The star on the navigation bar adds the
-search in view to the end of the list, under the title its dialog asks for, or takes every copy of it out. Duplicates
+search in view to the end of the list or takes every copy of it out. The sidebar updates immediately.
+Leave the title blank to use the search itself as the title. Duplicates
 follows the favorites, ruled off from them when they have headings. A new profile starts with Last 7 days; Christmas,
 what was taken on 24, 25 or 26 December in any year; and the Desktop, Downloads, Pictures and Videos folders. A profile
 holding its favorites in ten numbered places has them read in order, the unused places left out; one titled Christmas
@@ -677,11 +698,11 @@ Short previews keep whole tracker rows or compact SID
 voices; when those cannot fit, click the Fullscreen prompt to expand the preview.
 
 In Fullscreen, a single photo, video or audio monitor fits the client area. The description, when present, sits in a padded
-panel on the left.
+panel on the left in normal body text.
 The [selection heading and viewing controls](selection-controls.md#singular-media) sit in the center, with playback
 controls for video and audio. A single row of thumbnails in the bottom-right 30% keeps the current item centered.
 Drag the top rail upward for fewer, larger thumbnails, or click a thumbnail to select that item.
-Audio controls stay visible, and the SID monitor is centered above the panels. Photo and video controls fade out
+Audio controls stay visible, and the SID and tracker monitors are centered above the panels. Photo and video controls fade out
 after five seconds without pointer motion and fade back in on movement without resizing the media.
 Zoom, comparisons, and the separate Presentation window keep their own layouts.
 
@@ -709,10 +730,13 @@ beside the register grid, and where the grid has given way the output and filter
 is drawn smaller, down to three quarters of its size, before it gives up parts
 ([selection controls](selection-controls.md#presentation)). Play and seeking are the ordinary media controls, whose time
 labels move below the track in a narrow transport rather than seeking being hidden. In Items and Fullscreen, the
-monitor's voice controls mute or solo a voice and its tune controls select a subtune.
+monitor's voice controls mute or solo a voice. For multiple tunes, numbered buttons select a tune directly.
+Use the wheel or the horizontal scroll bar to reach more buttons. The selected tune comes into view when it changes.
+The monitor stays within 896 DIP at native scale.
 
 Tracker modules play through libopenmpt with their own duration, seeking, pause and sequence end, on the same transport
-and stack. Their monitor is one panel: where the module is - order, pattern, row, tempo and speed, as much as fits -
+and stack. The centered monitor shows up to 33 rows at native scale, with 640 DIP for four channels and more
+width for extra channels. Its panel shows where the module is - order, pattern, row, tempo and speed, as much as fits -
 over the pattern under the playhead, coloured as a tracker colours it and centred when narrower than the panel. Channel
 headers - number and level - and row numbers stay in view as the rows scroll. The channels a played pattern uses are
 shown, from the first; as the panel narrows each cell gives up its volume, then its effect, then its instrument, and the
@@ -867,8 +891,10 @@ other format FFmpeg reads, such as an MPEG program stream, is saved as an MP4 be
 chosen in the dialog Save As shows). A SID tune or a tracker module has no packets to copy, so Edit does
 not open one. The draft is a trim - the handle at each end of the scrubber, or I and O at the frame shown -
 the sound taken out of a video, and, in the MP4 and QuickTime family, a quarter turn players take from the
-track. The player shows the draft as it will be saved: a dragged handle shows its frame until let go,
-the scrubber dims what the trim leaves out, playback pauses where it ends, and a video plays silent or
+track. The preview shows the current frame. Click or drag the playhead to seek without changing the trim.
+The upper line spans the original recording and marks the previous range while you drag a handle.
+The lower bar highlights the part to keep. A handle previews its frame until you let go; Escape cancels
+the drag. Playback pauses where the trim ends, and a video plays silent or
 turned as it will be; the status bar lists the trim's start, end and length, the sound removed and the
 turn. Each end keeps the frame shown, every picture stream copied from a key frame of its own: an
 MP4-family copy starts on the chosen frame, hiding with its edit list what it keeps from the key frame
@@ -890,7 +916,10 @@ cannot be read to its end unless repairing, or whose timing starts again part wa
 joined end to end - saying where. A repaired copy that left part of the file out replaces it only behind
 a fresh backup. If the backup name is taken, use Save As ([File I/O](file-io.md#writing)).
 
-Metadata and Tags operate on the complete visibly selected set. Edit metadata shows every field holding
+Metadata and Tags operate on the complete visibly selected set. Edit metadata stacks General and
+Copyright in a wider column beside Media and Dates. The columns stack vertically when the editor
+pane narrows. The editor starts at 60% of the available width unless the batch divider has a saved
+position. Description has the most writing space. Edit metadata shows every field holding
 what the selected items hold - a single item's own, or the value every item selected agrees on - and
 follows the selection as it changes, keeping whatever was typed into a field. A field is written only
 while it holds something other than what it opened with, which ticks its box, so the editor opens with
@@ -907,7 +936,11 @@ sources. Even Replace gives a copy a numbered name rather than writing over a se
 Run refuses a source whose size or modification time changed after review. The size limit
 reduces what is larger than the limit and never enlarges what is not, as its
 review shows. The size limit and conflict policy precede the save options, which show only the selected
-format's settings, and switching formats keeps each one's settings. Share hands the complete visibly
+format's settings, and switching formats keeps each one's settings. Every encoder-quality row fills the
+available view width and puts the label, slider and editable value from 1 to 100 on one line, like the
+colour controls. WebP, JPEG XL and
+AVIF place **Lossless compression** beneath that row and preserve the last quality value while lossless is
+on. Share hands the complete visibly
 selected set to an app chosen in the system share sheet, or to an email draft where the system has none.
 Files its options leave unchanged go as themselves; converted, resized or zipped copies are staged in a
 temporary folder and kept until the next share, since the receiving app may read them later, and a photo
@@ -1022,7 +1055,7 @@ The review's columns start at a fixed width, and the table scrolls sideways when
 the divider after a column resizes it, down to a column's least width, and a double-click on the divider fits the column
 to its heading and the rows in view. A column's size lasts while Diffractor runs, and Rename's until it is opened again;
 the sort lasts until the task is opened again, and a fresh analysis arrives in the user's sort order. The comparison's
-table and the keyboard reference's share these divider gestures.
+table uses the same divider gestures.
 
 Clicking a heading sorts by its column, from the start or the least - a second click reverses it, and a third restores
 the review's own order; rows with nothing in the column come last. Every table draws its headings alike, the sorted

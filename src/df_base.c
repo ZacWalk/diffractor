@@ -14,6 +14,7 @@
 #include "df_shared_slot_internal.h"
 
 #include "libdesktop/platform/app.h"
+#include "libdesktop/platform/image.h"
 #include "libdesktop/sys/atomic.h"
 #include "libdesktop/sys/heap.h"
 #include "libdesktop/sys/info.h"
@@ -1175,6 +1176,31 @@ df_image* df_image_create(dd_pixel_format format, int32_t width, int32_t height)
 	return image;
 }
 
+static void release_video_surface(df_shared* shared)
+{
+	pf_video_surface_destroy(((df_image*)shared)->video);
+}
+
+df_image* df_image_from_video(pf_video_surface* video, int32_t width, int32_t height)
+{
+	if (video == NULL)
+	{
+		return NULL;
+	}
+	df_image* image = (df_image*)df_shared_alloc(sizeof(df_image), DF_SHARED_IMAGE, release_video_surface);
+	if (image == NULL)
+	{
+		pf_video_surface_destroy(video);
+		return NULL;
+	}
+	image->video = video;
+	image->pixels.width = width;
+	image->pixels.height = height;
+	image->pixels.format = DD_PIXEL_BGRX8;
+	image->orientation = DD_ORIENTATION_TOP_LEFT;
+	return image;
+}
+
 df_image* df_image_copy(dd_image_view view)
 {
 	df_image* image = df_image_create(view.format, view.width, view.height);
@@ -1217,7 +1243,19 @@ dd_image_view df_image_view(const df_image* image)
 		return v;
 	}
 	LD_CHECK(image->shared.kind == DF_SHARED_IMAGE);
-	v = dd_image_slice_view(image->pixels);
+	if (image->video != NULL)
+	{
+		const dd_image_view* read = pf_video_surface_read(image->video);
+		if (read == NULL)
+		{
+			return v;
+		}
+		v = *read;
+	}
+	else
+	{
+		v = dd_image_slice_view(image->pixels);
+	}
 	v.orientation = image->orientation;
 	v.limited_range = image->limited_range;
 	v.matrix = image->matrix;

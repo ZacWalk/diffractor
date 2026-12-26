@@ -652,6 +652,22 @@ static void tile_invalidate_ui_task(dd_view_u8 payload)
 	}
 }
 
+/* An invalidation the window closed before taking: its liveness hold goes back. */
+static void tile_invalidate_discard(void* ctx, dd_view_u8 payload)
+{
+	(void)ctx;
+	if (payload.len != sizeof(df_tile_invalidate_payload))
+	{
+		return;
+	}
+	df_tile_invalidate_payload p;
+	memcpy(&p, payload.p, sizeof p);
+	if (p.liveness != NULL)
+	{
+		tile_liveness_release(p.liveness);
+	}
+}
+
 static void tile_publish(const df_map_tile_entry* ce, const df_map_tile_liveness* liveness, const df_bytes* data)
 {
 	if (!tile_still_wanted(ce))
@@ -697,7 +713,7 @@ static void tile_publish(const df_map_tile_entry* ce, const df_map_tile_liveness
 	{
 		df_tile_invalidate_payload p;
 		p.liveness = tile_liveness_retain(liveness);
-		if (df_ui_post(tile_invalidate_ui_task, DF_PAYLOAD(p)) != DD_OK)
+		if (df_ui_post_with_discard(tile_invalidate_ui_task, DF_PAYLOAD(p), tile_invalidate_discard) != DD_OK)
 		{
 			tile_liveness_release(p.liveness);
 		}

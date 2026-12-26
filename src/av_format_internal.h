@@ -97,6 +97,8 @@ struct df_av_format_decoder
 
 	df_av_scaler* scaler;
 	df_av_scaler* presentation_scaler;
+	bool allow_gpu_conversion;
+	bool gpu_presentation; /* render device available when the UI requested playback */
 
 	AVCodecContext* video_context;
 	AVCodecContext* audio_context;
@@ -125,6 +127,19 @@ struct df_av_format_decoder
 	const df_av_frame* field_history;
 	int32_t field_history_gen;
 
+	/* A hardware picture comes into memory a picture behind its copy: the one pending here was queued
+	   into download's ring and is read out when the next is queued, or once there are no more packets. */
+	df_av_hw_download download;
+	df_av_frame* download_pending;
+	int32_t download_slot;
+	AVFrame* download_view;
+
+	/* The clock the video decode keeps up with (df_av_format_decoder_set_video_deadline), and the time of the
+	   last picture passed on, of that generation. */
+	double video_deadline;
+	int32_t video_deadline_gen;
+	double video_kept_time;
+
 	df_av_rational video_base;
 	df_av_rational audio_base;
 	df_av_rational video_stream_aspect_ratio;
@@ -143,7 +158,6 @@ const df_channel_layout* df_av_copy_channel_layout(const AVChannelLayout* src);
 df_audio_info df_av_frame_audio_info(const AVFrame* frame, const df_audio_info* fallback);
 
 int32_t df_av_try_send_packet(AVCodecContext* avctx, const AVPacket* avpkt);
-int32_t df_av_hw_surface_format(const AVFrame* frame);
 bool df_av_is_closing(void);
 double df_av_calc_duration_q(int64_t t, AVRational base, int64_t start);
 void df_av_decoder_update_orientation(df_av_format_decoder* self, const AVFrame* frame);
@@ -162,7 +176,7 @@ bool df_av_tga_declares_alpha(dd_view_u8 data, dd_string extension_hint);
 ld_size df_av_hinted_tga_dimensions(dd_view_u8 data, dd_string extension_hint);
 bool df_av_reject_hinted_over_budget_still(struct df_load_diagnostic* diagnostic, dd_view_u8 data,
                                            dd_string extension_hint);
-bool df_av_is_cpu_video_format(int32_t surface_format);
+void df_av_decoder_drop_download(df_av_format_decoder* self);
 
 /* Test seam hooks (defined in av_format.c, also read by av_format_convert.c). */
 extern df_av_test_remux_read_fails_fn df_av_test_remux_read_fails;

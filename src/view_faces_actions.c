@@ -519,10 +519,10 @@ static const ui_def df_name_face_def[] = {
      .id = DF_NF_ID_ROOT,
      .children = 2,
      .pad = 16,
-     .gap = 10,
+     .gap = DF_GAP_GROUP,
      .flags = UI_CAPTION,
      .state = offsetof(df_name_face_dialog_block, root)},
-	DF_DIALOG_CONTENT(6, 10),
+	DF_DIALOG_CONTENT(6, DF_GAP_GROUP),
 	{.kind = UI_ROW, .children = 2, .gap = 12, .align = UI_ALIGN_START},
 	{.kind = UI_ICON,
      .id = DF_NF_ID_ICON,
@@ -530,13 +530,7 @@ static const ui_def df_name_face_def[] = {
      .width = 28,
      .height = 28,
      .state = offsetof(df_name_face_dialog_block, icon)},
-	{.kind = UI_COLUMN, .children = 3, .grow = 1, .gap = 4},
-	{.kind = UI_LABEL,
-     .id = DF_NF_ID_TITLE,
-     .style = UI_TEXT_HEADING,
-     .state = offsetof(df_name_face_dialog_block, title_label),
-     .buffer = offsetof(df_name_face_dialog_block, title_buf),
-     .capacity = sizeof(((df_name_face_dialog_block*)0)->title_buf)},
+	{.kind = UI_COLUMN, .children = 2, .grow = 1, .gap = DF_GAP_COMPACT},
 	{.kind = UI_LABEL,
      .id = DF_NF_ID_DETAILS,
      .flags = UI_WRAP,
@@ -622,6 +616,15 @@ static const ui_def df_name_face_def[] = {
      .label = DF_T_BUTTON_CANCEL,
      .flags = UI_FOCUSABLE | UI_CANCEL,
      .state = offsetof(df_name_face_dialog_block, cancel_btn)},
+	{.kind = UI_ROW, .children = 2, .dock = UI_TOP, .gap = 10, .align = UI_ALIGN_CENTRE},
+	{.kind = UI_LABEL,
+     .id = DF_NF_ID_TITLE,
+     .grow = 1,
+     .style = UI_TEXT_HEADING,
+     .state = offsetof(df_name_face_dialog_block, title_label),
+     .buffer = offsetof(df_name_face_dialog_block, title_buf),
+     .capacity = sizeof(((df_name_face_dialog_block*)0)->title_buf),
+     .flags = UI_WRAP},
 	DF_DIALOG_CLOSE(df_name_face_dialog_block, close_btn, DF_NF_ID_CLOSE, UI_NO_FOCUS),
 };
 
@@ -2493,6 +2496,7 @@ typedef struct df_combine_worker_task
 	dd_string target;
 	bool ok;
 	df_book_edit* edit;
+	df_ui_parcel parcel; /* the delivery that settles combining */
 } df_combine_worker_task;
 
 typedef struct df_combine_worker_payload
@@ -2500,20 +2504,10 @@ typedef struct df_combine_worker_payload
 	df_combine_worker_task* task;
 } df_combine_worker_payload;
 
-static void combine_done_ui(dd_view_u8 payload)
+static void combine_done_ui(df_ui_parcel* parcel)
 {
-	df_combine_worker_payload msg;
-	if (payload.len != sizeof msg)
-	{
-		return;
-	}
-	memcpy(&msg, payload.p, sizeof msg);
-	df_combine_worker_task* t = msg.task;
+	df_combine_worker_task* t = (df_combine_worker_task*)((uint8_t*)parcel - offsetof(df_combine_worker_task, parcel));
 	df_view_faces_set_combining(false);
-	if (t == NULL)
-	{
-		return;
-	}
 
 	if (!t->ok || t->edit == NULL)
 	{
@@ -2595,15 +2589,8 @@ static void combine_worker(dd_view_u8 payload)
 			t->edit = NULL;
 		}
 	}
-	if (df_ui_post(combine_done_ui, DF_PAYLOAD(msg)) != DD_OK)
-	{
-		if (t->edit != NULL)
-		{
-			df_book_edit_free(t->edit);
-			dd_free(df_alloc(), t->edit, sizeof(*t->edit));
-		}
-		dd_free(df_alloc(), t, sizeof(*t));
-	}
+	/* A parcel, never refused: the book has changed, and only its delivery records the undo and clears combining. */
+	df_ui_post_parcel(&t->parcel, combine_done_ui);
 }
 
 static void discard_combine(void* ctx, dd_view_u8 payload)
@@ -4249,6 +4236,23 @@ static void save_names_planned_ui(dd_view_u8 payload)
 	}
 }
 
+/* A plan the window closed before taking: it goes back. */
+static void discard_save_names_plan(void* ctx, dd_view_u8 payload)
+{
+	(void)ctx;
+	df_save_names_payload p;
+	if (payload.len != sizeof p)
+	{
+		return;
+	}
+	memcpy(&p, payload.p, sizeof p);
+	if (p.plan != NULL)
+	{
+		df_face_name_plan_free(p.plan);
+		dd_free(df_alloc(), p.plan, sizeof(*p.plan));
+	}
+}
+
 static void save_names_worker(dd_view_u8 payload)
 {
 	df_save_names_payload p;
@@ -4264,7 +4268,7 @@ static void save_names_worker(dd_view_u8 payload)
 	}
 	df_face_name_plan_init(p.plan);
 	(void)df_plan_name_writes(p.view_state->item_index, &p.view_state->item_index->faces->book, p.plan);
-	if (df_ui_post(save_names_planned_ui, DF_PAYLOAD(p)) != DD_OK)
+	if (df_ui_post_with_discard(save_names_planned_ui, DF_PAYLOAD(p), discard_save_names_plan) != DD_OK)
 	{
 		df_face_name_plan_free(p.plan);
 		dd_free(df_alloc(), p.plan, sizeof(*p.plan));

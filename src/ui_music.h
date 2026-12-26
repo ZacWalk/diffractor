@@ -123,7 +123,8 @@ typedef struct df_music_visualizer_state
 	struct df_display_state* display; /* borrowed from media view */
 	bool fullscreen;
 	bool other_screen;
-	double last_step_time;
+	df_av_visualizer_frame spectrum;
+	bool sampled;
 } df_music_visualizer_state;
 
 /* Initializes *s for display. Does not allocate. UI thread. */
@@ -142,8 +143,8 @@ void df_music_visualizer_paint(df_music_visualizer_state* s, const ui_paint_even
 /* Handles UI_EV_POINTER (click toggles play/pause). Returns UI_DONE or UI_DEFAULT. UI thread. */
 uint32_t df_music_visualizer_pointer(df_music_visualizer_state* s, ui_view* view, const ui_input* in);
 
-/* Handles UI_EV_STEP: advances visualizer smoothing and marks canvas dirty if active. UI thread. */
-uint32_t df_music_visualizer_step(df_music_visualizer_state* s, ui_view* view, const ui_step* step);
+/* Advances playback and returns whether this monitor's bars changed. UI thread. */
+bool df_music_visualizer_step(df_music_visualizer_state* s, double now);
 
 /* Answers UI_Q_SNAPSHOT for the visualiser canvas. UI thread. */
 uint32_t df_music_visualizer_snapshot(const df_music_visualizer_state* s, ui_reply* reply);

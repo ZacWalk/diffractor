@@ -403,15 +403,19 @@ static void group_name_snapshot_release(df_shared* s)
 
 static df_group_name_snapshot* group_name_snapshot_create(void)
 {
-	df_group_name_snapshot* snap = (df_group_name_snapshot*)df_shared_alloc(sizeof(df_group_name_snapshot),
-	                                                                        DF_SHARED_GROUP_NAME_SNAPSHOT,
-	                                                                        group_name_snapshot_release);
+	/* The published spellings outlive the language change that built them. */
+	const dd_allocator* alloc = df_alloc_process();
+	df_group_name_snapshot* snap = (df_group_name_snapshot*)df_shared_alloc_in(alloc, sizeof(df_group_name_snapshot),
+	                                                                           DF_SHARED_GROUP_NAME_SNAPSHOT,
+	                                                                           group_name_snapshot_release);
 	if (snap == NULL)
 	{
 		return NULL;
 	}
 	df_hash_init(&snap->map);
 	df_array_init(&snap->entries, sizeof(df_file_group_ref));
+	snap->map.alloc = alloc;
+	snap->entries.alloc = alloc;
 	return snap;
 }
 

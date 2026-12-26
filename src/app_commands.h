@@ -128,7 +128,7 @@ void df_commands_set_overflow_list(df_command_list commands);
 df_command_list df_commands_overflow_list_for_test(void);
 
 /* Runs a dynamic menu choice: its row carries the menu's command (DF_CMD_MENU_PLAYBACK, DF_CMD_MENU_ZOOM,
-   DF_CMD_MENU_RECENT_CHANGES) and its item, which df_commands_run hands here. Returns true if handled. UI thread. */
+   DF_CMD_MENU_LANGUAGE, DF_CMD_MENU_RECENT_CHANGES) and its item, which df_commands_run hands here. UI thread. */
 bool df_commands_run_dynamic(uint32_t section, uint64_t item);
 
 /* Checks selection eligibility and opens an error dialog if ineligible. UI thread. */

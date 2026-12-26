@@ -506,6 +506,22 @@ static void should_time_visualizer_independently_of_refresh_rate(dd_test* t)
 		(void)df_av_visualizer_step(&storage->visualizer, 0.025 + (double)i / 120.0);
 	}
 	DD_EXPECT(t, storage->visualizer.current.data[0][8] == 0);
+
+	// The cached window and bit permutation must preserve each channel's pitch and Hann gain.
+	int16_t samples[2 * DF_AV_FFT_BUFFER_SIZE];
+	for (size_t i = 0; i < DF_AV_FFT_BUFFER_SIZE; ++i)
+	{
+		const double phase = 2.0 * TEST_PI * (double)i / (double)DF_AV_FFT_BUFFER_SIZE;
+		samples[2 * i] = (int16_t)(16384.0 * sin(5.0 * phase));
+		samples[2 * i + 1] = (int16_t)(8192.0 * sin(480.0 * phase));
+	}
+	df_av_visualizer_clear(&storage->visualizer);
+	const dd_view_i16 stereo = {samples, 2 * DF_AV_FFT_BUFFER_SIZE};
+	DD_EXPECT(t, df_av_visualizer_update(&storage->visualizer, stereo, 48000, 0.0) == DF_AV_FFT_BUFFER_SIZE);
+	(void)df_av_visualizer_step(&storage->visualizer, 0.02);
+	const df_av_visualizer_frame* target = &storage->visualizer.target;
+	DD_EXPECT(t, target->data[0][4] == 250 && target->data[1][4] == 0);
+	DD_EXPECT(t, target->data[1][31] == 125 && target->data[0][31] == 0);
 	dd_free(t->alloc, storage, sizeof *storage);
 }
 
@@ -578,6 +594,46 @@ static void should_fit_visualizer_and_keep_quiet_sounds_low(dd_test* t)
 	DD_EXPECT(t, (large.bottom - large.top) == 2 * (small.bottom - small.top));
 	DD_EXPECT(t, df_music_visualizer_level(0, 0) == 0.0f && df_music_visualizer_level(5, 31) < 0.1f);
 	DD_EXPECT(t, df_music_visualizer_level(5, 0) > 0.0f && df_music_visualizer_level(250, 0) > 0.7f);
+
+	// Fullscreen used to fill the entire canvas behind the centred spectrum.
+	dd_arena arena;
+	dd_arena_init_growable(&arena, t->alloc, 4096);
+	draw_list list;
+	draw_recorder rec = draw_list_begin(&list, &arena);
+	const ui_paint_event paint = {.pixels = {10, 20, 1930, 1100}, .scale = 1.5f, .rec = &rec, .scratch = &arena};
+	df_music_visualizer_state audio;
+	df_music_visualizer_init(&audio, NULL, true, false);
+	df_music_visualizer_paint(&audio, &paint);
+	DD_EXPECT(t, draw_list_end(&rec) == DD_OK);
+	const draw_cmd_view cmds = draw_list_commands(&list);
+	if (DD_EXPECT(t, cmds.len > 0 && cmds.p[0].op == DRAW_OP_FILL_ROUNDED_RECT))
+	{
+		const ld_rect panel = cmds.p[0].p.rect.rect;
+		DD_EXPECT(t, panel.left == large.left - 12 && panel.top == large.top - 12 &&
+		                 panel.right == large.right + 12 && panel.bottom == large.bottom + 12);
+	}
+	dd_arena_free(&arena);
+
+	// A beat seen on one monitor must still repaint the other, but a clock tick alone changes no pixels.
+	df_display_state* display = dd_alloc(t->alloc, sizeof *display);
+	if (DD_EXPECT(t, display != NULL))
+	{
+		memset(display, 0, sizeof *display);
+		df_music_visualizer_state first;
+		df_music_visualizer_state second;
+		df_music_visualizer_init(&first, display, false, false);
+		df_music_visualizer_init(&second, display, true, true);
+		display->audio_vis_frame.data[0][4] = 250;
+		display->other_audio_vis_frame = display->audio_vis_frame;
+		DD_EXPECT(t, df_music_visualizer_step(&first, 1.0));
+		DD_EXPECT(t, df_music_visualizer_step(&second, 1.0));
+		display->audio_vis_frame.time = 1.1;
+		DD_EXPECT(t, !df_music_visualizer_step(&first, 1.1));
+		display->audio_vis_frame.data[0][4] = 0;
+		DD_EXPECT(t, df_music_visualizer_step(&first, 1.2));
+		DD_EXPECT(t, !df_music_visualizer_step(&first, 1.3));
+		dd_free(t->alloc, display, sizeof *display);
+	}
 }
 
 // MEDIA-007 - the frequency table is one immutable object. The old constructor rewrote the shared
@@ -2566,6 +2622,103 @@ static void should_bound_video_read_ahead_by_bytes(dd_test* t)
 	df_av_format_decoder_destroy(dec);
 }
 
+enum
+{
+	CATCH_UP_TIMES_CAP = 256
+};
+static const double CATCH_UP_SPAN = 2.0;
+
+/* The times of the pictures indy.mp4's first CATCH_UP_SPAN seconds yield with the decoder held to deadline for
+   seek generation gen; -1 when it cannot be opened. */
+static int32_t catch_up_picture_times(dd_test* t, double deadline, int32_t gen, double* times)
+{
+	uint8_t path_buf[DF_PATH_CAP];
+	const dd_string path = test_file_path(df_cs("indy.mp4"), dd_slice_of(path_buf, sizeof path_buf));
+
+	df_av_format_decoder* dec = df_av_format_decoder_create();
+	if (!df_expect_bool_eq(t, true, dec != NULL && df_av_format_decoder_open_path(dec, path, DF_MEDIA_INTENT_PLAYBACK),
+	                       "decoder opened", __FILE__, __LINE__))
+	{
+		df_av_format_decoder_destroy(dec);
+		return -1;
+	}
+	df_av_format_decoder_init_streams(dec, -1, -1, false, true, true);
+
+	df_av_queue packets;
+	df_av_queue decoded;
+	df_av_packet_queue_init(&packets);
+	df_av_frame_queue_init(&decoded);
+
+	int32_t count = 0;
+	bool done = false;
+	for (int32_t i = 0; i < 3000 && !done; ++i)
+	{
+		const df_av_packet* p = df_av_format_decoder_read_packet(dec);
+		if (p == NULL)
+		{
+			break;
+		}
+		(void)df_av_queue_push_packet(&packets, p);
+		df_av_packet_release(p);
+
+		df_av_format_decoder_set_video_deadline(dec, deadline, gen);
+		df_av_format_decoder_receive_frames(dec, &packets, &decoded);
+
+		const df_av_frame* f = NULL;
+		while (df_av_queue_pop_frame(&decoded, &f))
+		{
+			if (df_av_frame_is_eof(f) || df_av_frame_time(f) > CATCH_UP_SPAN || count == CATCH_UP_TIMES_CAP)
+			{
+				done = true;
+			}
+			else if (!df_av_frame_is_empty(f))
+			{
+				times[count++] = df_av_frame_time(f);
+			}
+			df_av_frame_release(f);
+		}
+	}
+
+	df_av_queue_free(&packets);
+	df_av_queue_free(&decoded);
+	df_av_format_decoder_close(dec);
+	df_av_format_decoder_destroy(dec);
+	return count;
+}
+
+// A decode slower than the clock used to hand every picture on late, so the video played in slow motion behind its
+// sound. Pictures already late now leave the decoder before they are converted, one kept each
+// DF_AV_CATCH_UP_MAX_GAP so the picture still moves; with no deadline, or one from another seek, all are kept.
+static void should_let_late_pictures_go_while_catching_up(dd_test* t)
+{
+	double all[CATCH_UP_TIMES_CAP];
+	double late[CATCH_UP_TIMES_CAP];
+	double stale[CATCH_UP_TIMES_CAP];
+	const int32_t all_n = catch_up_picture_times(t, (double)NAN, 0, all);
+	const int32_t late_n = catch_up_picture_times(t, 1.0e6, 0, late);
+	const int32_t stale_n = catch_up_picture_times(t, 1.0e6, 1, stale);
+	if (all_n < 0 || late_n < 0 || stale_n < 0)
+	{
+		return;
+	}
+
+	df_expect_bool_eq(t, true, all_n > 2 * (int32_t)(CATCH_UP_SPAN / DF_AV_CATCH_UP_MAX_GAP),
+	                  "without a deadline every picture of the span is kept", __FILE__, __LINE__);
+	df_expect_i32_eq(t, all_n, stale_n, "a deadline from another seek drops nothing", __FILE__, __LINE__);
+
+	char msg[160];
+	(void)snprintf(msg, sizeof msg, "behind the clock, %d of %d pictures are kept", late_n, all_n);
+	df_expect_bool_eq(t, true, late_n >= (int32_t)(CATCH_UP_SPAN / DF_AV_CATCH_UP_MAX_GAP) / 2 && late_n < all_n / 2,
+	                  msg, __FILE__, __LINE__);
+
+	bool spaced = true;
+	for (int32_t i = 1; i < late_n; ++i)
+	{
+		spaced = spaced && late[i] - late[i - 1] >= DF_AV_CATCH_UP_MAX_GAP;
+	}
+	df_expect_bool_eq(t, true, spaced, "the pictures kept are a catch-up gap apart", __FILE__, __LINE__);
+}
+
 // Scrubbing sets the wall clock from the position the user asked for, then the audio device
 // re-anchors it to the first sample it is handed. Those two have to agree: if the audio timeline
 // lands somewhere other than the sought position, pos() jumps when the device starts and the view
@@ -3068,8 +3221,23 @@ static void should_play_streams_the_hardware_path_cannot_decode(dd_test* t)
 
 		(void)snprintf(msg, sizeof msg, "%s presents a picture", name);
 		df_expect_bool_eq(t, true, presented, msg, __FILE__, __LINE__);
+		draw_textures* textures = NULL;
+		draw_texture_ref ref = {0};
+		const df_image* picture = df_av_session_frame_surface(ses, NULL);
+		if (DD_EXPECT(t, picture != NULL) &&
+		    DD_EXPECT_OK(t, draw_textures_create(&(draw_textures_config){1, df_alloc()}, df_alloc(), &textures)))
+		{
+			(void)df_av_session_update_texture(ses, textures, &ref);
+			const dd_image_view* view = draw_textures_get(textures, ref);
+			DD_EXPECT(t, view != NULL && view->pixels == picture->pixels.pixels);
+		}
+		df_image_release(picture);
 		df_av_session_close(ses, false);
 		df_av_session_release(ses);
+		if (textures != NULL)
+		{
+			draw_textures_destroy(textures, df_alloc());
+		}
 	}
 }
 
@@ -3167,7 +3335,7 @@ static void should_reuse_a_prepared_picture_once_it_is_let_go(dd_test* t)
 		return;
 	}
 
-	df_image* first = df_av_scaler_presentable_surface(scaler, frame, 1.0, DD_ORIENTATION_TOP_LEFT, NULL, NULL, NULL);
+	df_image* first = df_av_scaler_presentable_surface(scaler, frame, 1.0, DD_ORIENTATION_TOP_LEFT, NULL, NULL);
 	if (!df_expect_bool_eq(t, true, first != NULL, "a picture is prepared", __FILE__, __LINE__))
 	{
 		df_av_scaler_destroy(scaler);
@@ -3178,14 +3346,14 @@ static void should_reuse_a_prepared_picture_once_it_is_let_go(dd_test* t)
 	const df_image* const first_surface = first;
 	const uint8_t* const first_pixels = first->pixels.pixels;
 
-	df_image* held = df_av_scaler_presentable_surface(scaler, frame, 2.0, DD_ORIENTATION_TOP_LEFT, NULL, NULL, NULL);
+	df_image* held = df_av_scaler_presentable_surface(scaler, frame, 2.0, DD_ORIENTATION_TOP_LEFT, NULL, NULL);
 	df_expect_bool_eq(t, true, held != NULL && held != first, "one still held is not written over", __FILE__,
 	                  __LINE__);
 
 	df_image_release(first);
 	first = NULL;
 
-	df_image* again = df_av_scaler_presentable_surface(scaler, frame, 3.0, DD_ORIENTATION_TOP_LEFT, NULL, NULL, NULL);
+	df_image* again = df_av_scaler_presentable_surface(scaler, frame, 3.0, DD_ORIENTATION_TOP_LEFT, NULL, NULL);
 	df_expect_bool_eq(t, true, again == first_surface, "one let go is", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, again != NULL && again->pixels.pixels == first_pixels, "in the block it had", __FILE__,
 	                  __LINE__);
@@ -3572,7 +3740,7 @@ static void should_carry_chroma_siting_to_the_renderer(dd_test* t)
 		df_av_scaler* scaler = df_av_scaler_create();
 		dd_chroma_siting siting = DD_CHROMA_CENTRE;
 		df_image* planes = scaler != NULL ? df_av_scaler_presentable_surface(scaler, frame, 0.0,
-		                                                                     DD_ORIENTATION_TOP_LEFT, NULL, &siting, NULL)
+		                                                                     DD_ORIENTATION_TOP_LEFT, NULL, &siting)
 		                                  : NULL;
 		if (scaler != NULL)
 		{
@@ -4267,59 +4435,38 @@ static void should_tone_map_hdr_video_for_an_sdr_display(dd_test* t)
 		df_setting()->use_yuv = true;
 		df_connect_yuv_latch();
 		df_render_set_p010_textures_enabled(true);
-		const df_av_frame* planes_frame = first_presented_picture(path);
-		const df_image* planes = planes_frame != NULL ? df_av_frame_surface(planes_frame) : NULL;
-		const df_av_video_picture pic =
-			planes_frame != NULL ? df_av_frame_picture(planes_frame) : (df_av_video_picture){0};
-		(void)snprintf(msg, sizeof msg, "%s is prepared as P010 planes with the cube that maps them", e->name);
-		df_expect_bool_eq(t, true,
-		                  planes != NULL && planes->pixels.format == DD_PIXEL_P010 && pic.tone_map != NULL, msg,
-		                  __FILE__, __LINE__);
+		const df_av_frame* shown_frame = first_presented_picture(path);
+		const dd_image_view shown =
+			shown_frame != NULL ? df_av_frame_image_view(shown_frame) : (dd_image_view){0};
+		(void)snprintf(msg, sizeof msg, "%s reaches the texture mapped, as BGRA, though YUV textures are allowed",
+		               e->name);
+		df_expect_bool_eq(t, true, shown.pixels != NULL && shown.format == DD_PIXEL_BGRX8, msg, __FILE__, __LINE__);
 
-		if (packed != NULL && planes != NULL)
+		if (packed != NULL)
 		{
 			int32_t packed_rgb[3];
 			image_centre_rgb(packed, packed_rgb);
 			(void)snprintf(msg, sizeof msg, "%s BGRA shows reference white %s (%d, %d, %d)", e->name, e->shown,
 			               packed_rgb[0], packed_rgb[1], packed_rgb[2]);
 			df_expect_bool_eq(t, true, rgb_at_level(packed_rgb, e->lowest, e->highest), msg, __FILE__, __LINE__);
-
-			df_av_scaler* scaler = df_av_scaler_create();
-			df_image* mapped = NULL;
-			const bool conv_ok =
-				scaler != NULL &&
-				df_av_scaler_convert_yuv_surface(scaler, planes, pic.tone_map, pic.matrix, pic.siting, &mapped);
-			if (scaler != NULL)
-			{
-				df_av_scaler_destroy(scaler);
-			}
-			(void)snprintf(msg, sizeof msg, "%s planes convert", e->name);
-			df_expect_bool_eq(t, true, conv_ok && mapped != NULL, msg, __FILE__, __LINE__);
-
-			if (mapped != NULL)
-			{
-				int32_t mapped_rgb[3];
-				image_centre_rgb(mapped, mapped_rgb);
-				int32_t spread = 0;
-				for (int32_t c = 0; c < 3; ++c)
-				{
-					spread = df_max_i32(spread, abs(mapped_rgb[c] - packed_rgb[c]));
-				}
-				(void)snprintf(msg, sizeof msg, "%s planes through the cube match the BGRA (%d, %d, %d against %d, %d, %d)",
-				               e->name, mapped_rgb[0], mapped_rgb[1], mapped_rgb[2], packed_rgb[0], packed_rgb[1],
-				               packed_rgb[2]);
-				df_expect_bool_eq(t, true, spread <= 4, msg, __FILE__, __LINE__);
-				df_image_release(mapped);
-			}
+		}
+		if (shown.format == DD_PIXEL_BGRX8)
+		{
+			const df_image* shown_surface = df_av_frame_surface(shown_frame);
+			int32_t shown_rgb[3];
+			image_centre_rgb(shown_surface, shown_rgb);
+			(void)snprintf(msg, sizeof msg, "%s texture shows reference white %s (%d, %d, %d)", e->name, e->shown,
+			               shown_rgb[0], shown_rgb[1], shown_rgb[2]);
+			df_expect_bool_eq(t, true, rgb_at_level(shown_rgb, e->lowest, e->highest), msg, __FILE__, __LINE__);
 		}
 
 		if (packed_frame != NULL)
 		{
 			df_av_frame_release(packed_frame);
 		}
-		if (planes_frame != NULL)
+		if (shown_frame != NULL)
 		{
-			df_av_frame_release(planes_frame);
+			df_av_frame_release(shown_frame);
 		}
 	}
 
@@ -5522,6 +5669,7 @@ static const dd_test_case av_cases[] = {
 	{"Should drop stale audio recovery seek", should_drop_stale_audio_recovery_seek},
 	{"Should not save a position for borrowed playback", should_not_save_a_position_for_borrowed_playback},
 	{"Should bound video read ahead by bytes", should_bound_video_read_ahead_by_bytes},
+	{"Should let late pictures go while catching up", should_let_late_pictures_go_while_catching_up},
 	{"Should land audio and video on the sought position", should_land_audio_and_video_on_the_sought_position},
 	{"Should seek to the same position after playback has advanced",
 	 should_seek_to_the_same_position_after_playback_has_advanced},

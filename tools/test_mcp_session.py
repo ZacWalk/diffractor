@@ -1370,6 +1370,9 @@ def main(exe):
             session.call("window", {k: round(original_window[k] / scale) for k in ("width", "height")})
             for view in ("explore", "faces"):
                 session.call("command_run", {"command": view})
+                if view == "explore":
+                    session.call("command_run", {"command": "explore_places"})
+                    session.call("wait_until_idle", {"timeout_s": 60}, timeout=90)
                 visible = session.call("ui_controls").get("structuredContent", {}).get("controls", [])
                 buttons = sorted((c for c in visible if c["scope"] == "title" and c["kind"] == "button"),
                                  key=lambda c: c["bounds"][0])
@@ -1651,8 +1654,9 @@ def main(exe):
             writer.call("wait_until_idle", {"timeout_s": 60}, timeout=90)
             narrow_window = writer.call("list_windows")["structuredContent"]["windows"][0]
             narrow = metadata_checks()
+            narrow_title = narrow.get("Title", {}).get("bounds")
             # On a scaled desktop Album can start below the scroll viewport.
-            # Scroll just enough to compare both headings in the same layout.
+            # Scroll to Album and compare with Title's position before scrolling.
             for _ in range(6):
                 top = narrow.get("Title", {})
                 bounds = top.get("bounds")
@@ -1665,12 +1669,17 @@ def main(exe):
                     break
                 writer.call("wait_until_idle", {"timeout_s": 60}, timeout=90)
                 narrow = metadata_checks()
+            if narrow.get("Album", {}).get("scrolled_away"):
+                revealed = writer.call("ui_act", {"id": narrow["Album"]["id"], "action": "focus"})
+                check(not revealed.get("isError"), f"narrow Metadata reveals Album ({text_of(revealed)})")
+                writer.call("wait_until_idle", {"timeout_s": 60}, timeout=90)
+                narrow = metadata_checks()
             title, album = (narrow.get(label, {}).get("bounds") for label in ("Title", "Album"))
             visible = [c["bounds"] for c in narrow.values() if not c.get("scrolled_away")]
-            check(wide.keys() == narrow.keys() and title and album and title[2] > 0 and album[2] > 0 and
-                  title[0] == album[0] and title[1] < album[1] and
+            check(wide.keys() == narrow.keys() and narrow_title and album and narrow_title[2] > 0 and album[2] > 0 and
+                  narrow_title[0] == album[0] and narrow_title[1] < album[1] and
                   all(0 <= x < x + w <= narrow_window["width"] for x, _, w, _ in visible),
-                  f"narrow Metadata stacks the cards without hiding any fields ({title}, {album})")
+                  f"narrow Metadata stacks the cards without hiding any fields ({narrow_title}, {album})")
             writer.call("command_run", {"command": "view_close"})
             writer.call("resize_window", {"width": 1600, "height": 1000})
             writer.call("wait_until_idle", {"timeout_s": 60}, timeout=90)
@@ -1837,17 +1846,26 @@ def main(exe):
                                    ("Read .nfo metadata", "check"))
             wide = [option_control(*args).get("bounds") for args in collection_controls]
             if wide_window["width"] >= 1240:
-                check(all(wide) and wide[0][0] < wide[1][0] < wide[2][0],
-                      f"wide Options places the Collection cards in three columns ({wide})")
+                check(all(wide) and wide[0][0] < wide[1][0] == wide[2][0] and
+                      wide[1][1] < wide[2][1],
+                      f"wide Options places the Collection cards in two weighted columns ({wide})")
             else:
                 check(all(wide) and wide[0][0] == wide[2][0] < wide[1][0] and wide[2][1] > wide[0][1],
                       f"screen-limited Options wraps the third Collection card ({wide})")
             narrow_window = options_resize(720)
-            narrow = [option_control(*args).get("bounds") for args in collection_controls]
-            check(all(narrow) and narrow[0][0] == narrow[1][0] == narrow[2][0] and
-                  narrow[0][1] < narrow[1][1] < narrow[2][1] and
-                  all(x >= 0 and x + w <= narrow_window["width"] for x, _, w, _ in narrow),
-                  f"narrow Options wraps the cards into one column without horizontal clipping ({narrow})")
+            narrow_top = option_control(*collection_controls[0]).get("bounds")
+            narrow_middle = option_control(*collection_controls[1]).get("bounds")
+            read_nfo = option_control(*collection_controls[2])
+            focused = writer.call("ui_act", {"id": read_nfo["id"], "action": "focus"})
+            writer.call("wait_until_idle", {"timeout_s": 60}, timeout=90)
+            narrow_bottom = option_control(*collection_controls[2]).get("bounds")
+            check(not focused.get("isError") and all((narrow_top, narrow_middle, narrow_bottom)) and
+                  narrow_top[0] == narrow_middle[0] == narrow_bottom[0] and
+                  narrow_top[1] < narrow_middle[1] and
+                  all(x >= 0 and x + w <= narrow_window["width"]
+                      for x, _, w, _ in (narrow_top, narrow_middle, narrow_bottom)),
+                  f"narrow Options wraps the cards into one column without horizontal clipping "
+                  f"({narrow_top}, {narrow_middle}, {narrow_bottom})")
             writer.call("command_run", {"command": "options_cancel"})
             writer.call("command_run", {"command": "options_sidebar"})
             # The Sidebar jump runs on a view timer after the Options panel is laid out.

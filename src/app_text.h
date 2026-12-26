@@ -151,6 +151,9 @@ dd_status df_text_set_language(dd_string language, dd_error* error);
 /* The language now chosen: its code, "en" for English. */
 dd_string df_text_language(void);
 
+/* Installed catalog codes, excluding built-in English. Cached at startup for the language menu. UI thread. */
+dd_view_string df_text_languages(void);
+
 /* The plural form index (0-based) count takes in the language now chosen: C++'s app_text_t::plural_form. */
 int32_t df_text_plural_index(int64_t count);
 
@@ -202,6 +205,9 @@ dd_status df_load_po_report(dd_string lang_file, df_po_load_result* out, dd_erro
 
 /* As df_load_po_report, and logs each parse error via df_log. */
 dd_status df_load_po(dd_string lang_file, df_po_load_result* out, dd_error* error);
+
+/* Reads an installed translation without publishing it. Free the result on success. Any thread. */
+dd_status df_text_read_catalog(dd_string language, df_po_load_result* out, dd_error* error);
 
 /* Applies a loaded catalog for lang_code (e.g. "de", "cs", or "de.po") and publishes the immutable table.
    UI thread. */

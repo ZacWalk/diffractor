@@ -58,8 +58,8 @@ msgstr "O Diffractor organiza fotos, vídeos e música onde eles já estão. Voc
 msgid "Diagnostics information was sent to Diffractor HQ."
 msgstr "As informações de diagnóstico foram enviadas para a Diffractor HQ."
 
-msgid "Releases - Diffractor"
-msgstr "Versões - Diffractor"
+msgid "Release notes"
+msgstr "Notas da versão"
 
 msgid "Workflow Tags"
 msgstr "Tags de fluxo de trabalho"
@@ -163,8 +163,8 @@ msgstr "&Atualizar"
 msgid "Donate"
 msgstr "Doar"
 
-msgid "Diffractor can be used for free. If you find it useful, please help the project by donating."
-msgstr "Diffractor pode ser usado gratuitamente. Se você achar útil, ajude o projeto fazendo uma doação."
+msgid "Diffractor is free. Donations help fund development."
+msgstr "O Diffractor é gratuito. As doações ajudam a financiar o desenvolvimento."
 
 msgid "Donate online."
 msgstr "Doe on-line."
@@ -397,8 +397,8 @@ msgstr "Destaque itens grandes em amarelo"
 msgid "Import"
 msgstr "Importar"
 
-msgid "Keyboard reference"
-msgstr "Referência de teclado"
+msgid "Keyboard shortcuts"
+msgstr "Atalhos de teclado"
 
 msgid "Approved"
 msgstr "Aprovado"
@@ -1657,11 +1657,11 @@ msgstr "{} tem modificações"
 msgid "Separate each artist with a comma ',' or slash '/'"
 msgstr "Separe cada artista com uma vírgula ',' ou uma barra '/'"
 
-msgid "Help or more information"
-msgstr "Ajuda ou mais informações"
+msgid "Help and support"
+msgstr "Ajuda e suporte"
 
-msgid "Send anonymous log information to Diffractor HQ."
-msgstr "Envie informações de registro anônimo para Diffractor HQ."
+msgid "Share diagnostic logs with Diffractor HQ."
+msgstr "Compartilhar registros de diagnóstico com a equipe do Diffractor."
 
 msgid "Tags can be removed by prefixing with a minus: -remove"
 msgstr "As tags podem ser removidas prefixando com um sinal de menos: -remove"
@@ -3065,10 +3065,10 @@ msgid_plural "{count} items here"
 msgstr[0] "1 item aqui"
 msgstr[1] "{count} itens aqui"
 
-msgid "Reading your collection - 1 item so far. Folders open and play now; search, duplicates and the map fill in as it reads."
-msgid_plural "Reading your collection - {count} items so far. Folders open and play now; search, duplicates and the map fill in as it reads."
-msgstr[0] "Lendo sua coleção - 1 item até agora. As pastas já abrem e reproduzem; a pesquisa, as duplicatas e o mapa são preenchidos durante a leitura."
-msgstr[1] "Lendo sua coleção - {count} itens até agora. As pastas já abrem e reproduzem; a pesquisa, as duplicatas e o mapa são preenchidos durante a leitura."
+msgid "Reading your collection - 1 item so far. You can keep browsing."
+msgid_plural "Reading your collection - {count} items so far. You can keep browsing."
+msgstr[0] "Lendo sua coleção - 1 item até agora. Pode continuar a navegar."
+msgstr[1] "Lendo sua coleção - {count} itens até agora. Pode continuar a navegar."
 
 msgid "Set rating to 1 star"
 msgid_plural "Set rating to {count} stars"
@@ -4849,3 +4849,35 @@ msgstr "Não foi possível anular em segurança a cópia do ficheiro auxiliar. V
 
 msgid "File moved. Could not remove the original sidecar '{}'."
 msgstr "Ficheiro movido. Não foi possível remover o ficheiro auxiliar original '{}'."
+
+msgid "Search all shortcuts by action or key"
+msgstr "Pesquisar atalhos por ação ou tecla"
+
+msgid "Search results"
+msgstr "Resultados da pesquisa"
+
+msgid "No matching shortcuts"
+msgstr "Nenhum atalho encontrado"
+
+msgid "Copy all shortcuts"
+msgstr "Copiar todos os atalhos"
+
+msgid "About"
+msgstr "Sobre"
+
+msgid "Version {}  ·  Build {}"
+msgstr "Versão {}  ·  Compilação {}"
+
+msgid "Diagnostics"
+msgstr "Diagnóstico"
+
+msgid "Send logs"
+msgstr "Enviar registros"
+
+msgid "Support Diffractor"
+msgstr "Apoiar o Diffractor"
+
+msgid "{count} shortcut"
+msgid_plural "{count} shortcuts"
+msgstr[0] "{count} atalho"
+msgstr[1] "{count} atalhos"

@@ -2071,6 +2071,8 @@ static void visits_ui(dd_view_u8 payload)
 	df_shared_release(&work->shared);
 }
 
+static void discard_visits(void* ctx, dd_view_u8 payload);
+
 static void visits_worker(dd_view_u8 payload)
 {
 	df_visits_work* work = NULL;
@@ -2078,7 +2080,7 @@ static void visits_worker(dd_view_u8 payload)
 	if (!df_cancelled(&work->cancel, work->req.cancel_gen))
 	{
 		work->timeline = df_compute_visits(&work->req, work->locations);
-		if (df_ui_post(visits_ui, payload) == DD_OK)
+		if (df_ui_post_with_discard(visits_ui, payload, discard_visits) == DD_OK)
 		{
 			return;
 		}
@@ -2709,6 +2711,7 @@ typedef struct df_query_msg
 	bool is_complete;
 	bool path_changed;
 	uint32_t token_gen;
+	df_ui_parcel parcel; /* the answer's delivery, which publishes the open */
 } df_query_msg;
 
 static void query_msg_release(void* block)
@@ -2746,6 +2749,11 @@ static void query_batch_ui(void* block)
 	query_msg_release(msg);
 }
 
+static void query_batch_parcel_ui(df_ui_parcel* parcel)
+{
+	query_batch_ui((uint8_t*)parcel - offsetof(df_query_msg, parcel));
+}
+
 /* The query calls back once, with everything it found. */
 static void query_items_cb(void* raw_ctx, df_array* results, bool is_complete)
 {
@@ -2763,8 +2771,8 @@ static void query_worker(void* block)
 	{
 		df_index_state_query_items(msg->state->item_index, &msg->search, query_items_cb, msg, &msg->state->open_cancel,
 		                           msg->token_gen, DF_SEARCH_EXECUTION_AUTOMATIC);
-		/* Refused, the answer is released: the UI cannot take it. */
-		(void)df_ui_post_owned(query_batch_ui, msg, query_msg_release);
+		/* A parcel, never refused: a lost answer would leave the open unpublished, with nothing to ask again. */
+		df_ui_post_parcel(&msg->parcel, query_batch_parcel_ui);
 	}
 	else
 	{
@@ -5415,7 +5423,7 @@ void df_texture_state_draw_in(df_texture_state* self, draw_recorder* rc, draw_te
 	{
 		return;
 	}
-	const dd_image_view* view = draw_textures_get(textures, tex);
+	const dd_image_view* view = draw_textures_info(textures, tex);
 	if (view == NULL)
 	{
 		return;

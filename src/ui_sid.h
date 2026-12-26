@@ -39,9 +39,8 @@ typedef struct df_sid_monitor_geometry
 	ld_rect tunes_label;
 	ld_rect tune_chips[DF_SID_MAX_TUNE_CHIPS];
 	size_t tune_chip_count;
-	ld_rect previous_tune;
-	ld_rect next_tune;
-	ld_rect tune_counter;
+	ld_rect tune_scroll;
+	int32_t tune_thumb_width;
 	ld_rect voices[3];
 	ld_rect mute[3];
 	ld_rect solo[3];
@@ -63,8 +62,6 @@ typedef enum df_sid_part_kind
 {
 	DF_SID_PART_NONE = 0,
 	DF_SID_PART_TUNE_CHIP,
-	DF_SID_PART_PREV_TUNE,
-	DF_SID_PART_NEXT_TUNE,
 	DF_SID_PART_MUTE,
 	DF_SID_PART_SOLO
 } df_sid_part_kind;
@@ -96,6 +93,9 @@ typedef struct df_sid_monitor_state
 	int32_t layout_line_height;
 	int32_t layout_button_width;
 	int32_t layout_songs;
+	int32_t first_tune;
+	uint32_t selected_tune;
+	bool scrolling_tunes;
 	bool layout_upright;
 	int32_t measured_songs;
 	df_sid_monitor_geometry drawn;
@@ -116,7 +116,7 @@ df_sid_monitor_geometry df_sid_layout_monitor(ld_rect bounds, double scale, int3
                                               draw_font code_font, int32_t detail, int32_t button_text, bool controls,
                                               bool upright);
 
-/* Fits both axes, enlarging a complete monitor on large canvases. Below native scale only spacing and graphics
+/* Fits both axes, centering the monitor at no more than native scale. Below native scale only spacing and graphics
    shrink (to 0.75*scale); labels keep their native font. Returns fits=false if even compact voices overflow.
    Writes the chosen scale to *out_used_scale if non-null. UI thread. */
 df_sid_monitor_geometry df_sid_fit_monitor(ld_rect bounds, double scale, int32_t songs, draw_text_cache* text,

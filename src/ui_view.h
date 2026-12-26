@@ -26,6 +26,15 @@ extern "C"
 
 typedef struct df_view_state df_view_state;
 
+typedef enum df_stack_gap
+{
+	DF_GAP_NOTE = 4,
+	DF_GAP_COMPACT = 6,
+	DF_GAP_CONTROL = 8,
+	DF_GAP_GROUP = 12,
+	DF_GAP_SECTION = 16
+} df_stack_gap;
+
 /* ---- Radio groups and bubble delays -------------------------------------------------------------------------- */
 
 enum

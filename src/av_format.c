@@ -1412,14 +1412,6 @@ int32_t df_av_try_send_packet(AVCodecContext* avctx, const AVPacket* avpkt)
 	return avcodec_send_packet(avctx, avpkt);
 }
 
-int32_t df_av_hw_surface_format(const AVFrame* frame)
-{
-	const AVHWFramesContext* frames = (frame != NULL && frame->hw_frames_ctx != NULL)
-	                                      ? (const AVHWFramesContext*)frame->hw_frames_ctx->data
-	                                      : NULL;
-	return frames != NULL ? (int32_t)frames->sw_format : (int32_t)AV_PIX_FMT_NONE;
-}
-
 const df_tone_map_lut* df_tone_map_lut_retain(const df_tone_map_lut* lut)
 {
 	return (const df_tone_map_lut*)df_shared_retain(lut != NULL ? &lut->shared : NULL);
@@ -1729,49 +1721,7 @@ df_av_video_picture df_av_frame_picture(const df_av_frame* f)
 	df_av_frame_color_space(frm, &result.matrix, &result.limited_range);
 	result.siting = df_av_chroma_siting(frm->chroma_location);
 	result.tone_map = f->tone_map;
-
-	if (frm->format == AV_PIX_FMT_D3D11 && frm->hw_frames_ctx != NULL)
-	{
-		result.texture = frm->data[0];
-		result.index = (uintptr_t)frm->data[1];
-		df_av_platform_decode_lock((const AVHWFramesContext*)frm->hw_frames_ctx->data, &result);
-	}
 	return result;
-}
-
-/* ---- CPU video format fallback latch ------------------------------------------------------------------------- */
-
-static uint32_t g_cpu_video_formats[AV_PIX_FMT_NB + 1];
-
-static uint32_t* cpu_video_format_slot(int32_t surface_format)
-{
-	const int32_t idx = (surface_format >= 0 && surface_format < AV_PIX_FMT_NB) ? surface_format : AV_PIX_FMT_NB;
-	return &g_cpu_video_formats[idx];
-}
-
-bool df_av_is_cpu_video_format(int32_t surface_format)
-{
-	return sys_atomic_load_u32(cpu_video_format_slot(surface_format)) != 0u;
-}
-
-void df_av_request_cpu_video_frames(int32_t surface_format)
-{
-	if (sys_atomic_exchange_u32(cpu_video_format_slot(surface_format), 1u) == 0u)
-	{
-		const char* name = av_get_pix_fmt_name((enum AVPixelFormat)surface_format);
-		char msg[128];
-		snprintf(msg, sizeof msg, "%s hardware frames will be downloaded on the decode thread",
-		         name != NULL ? name : "unnamed");
-		df_log(df_cs("df_av_request_cpu_video_frames"), df_cs(msg));
-	}
-}
-
-void df_av_frame_request_cpu_frames(const df_av_frame* f)
-{
-	if (f != NULL && f->frm != NULL)
-	{
-		df_av_request_cpu_video_frames(df_av_hw_surface_format(f->frm));
-	}
 }
 
 /* ---- Queues -------------------------------------------------------------------------------------------------- */
@@ -2350,6 +2300,9 @@ df_av_format_decoder* df_av_format_decoder_create(void)
 	self->orientation = (uint32_t)DD_ORIENTATION_TOP_LEFT;
 	self->sequential_time = -1.0;
 	self->field_history_gen = -1;
+	self->video_deadline = NAN;
+	self->video_deadline_gen = -1;
+	self->video_kept_time = -INFINITY;
 	return self;
 }
 
@@ -2386,6 +2339,12 @@ void df_av_format_decoder_close(df_av_format_decoder* self)
 	df_av_frame_release(self->field_history);
 	self->field_history = NULL;
 	self->field_history_gen = -1;
+	self->video_deadline = NAN;
+	self->video_deadline_gen = -1;
+	self->video_kept_time = -INFINITY;
+	df_av_decoder_drop_download(self);
+	df_av_platform_download_release(&self->download);
+	av_frame_free(&self->download_view);
 
 	close_format_context(&self->format_context);
 
@@ -3072,6 +3031,7 @@ void df_av_format_decoder_init_streams(df_av_format_decoder* self, int32_t video
 	{
 		return;
 	}
+	self->allow_gpu_conversion = can_use_hw;
 	AVFormatContext* fc = self->format_context;
 	const AVStream* video_stream = NULL;
 	const AVStream* audio_stream = NULL;
@@ -3192,7 +3152,8 @@ void df_av_format_decoder_init_streams(df_av_format_decoder* self, int32_t video
 					video_stream = NULL;
 				}
 
-				if (self->has_video && self->hw_device_ctx != NULL && !self->hw_decode_guard_held)
+				if (self->has_video && self->hw_device_ctx != NULL && !self->hw_decode_guard_held &&
+				    pf_settings() != NULL)
 				{
 					self->hw_decode_guard_held = true;
 					if (sys_atomic_add_u32(&g_hw_decode_sessions, 1u) == 0u)

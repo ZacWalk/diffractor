@@ -71,7 +71,7 @@ typedef struct df_generic_dialog_block
 	ui_markdown_state text;
 	char text_buf[DF_MESSAGE_CAP];
 	ui_form_state form;
-	ui_text_area_state area;
+	ui_edit_state area;
 	char form_edit_buf[DF_DIALOG_FORM_BUF_CAP];
 	char form_undo_buf[DF_DIALOG_FORM_BUF_CAP];
 	ui_canvas_state extra_canvas;
@@ -98,24 +98,10 @@ static const ui_def df_generic_dialog_def[] = {
 	{.kind = UI_DOCK,
      .children = 2,
      .pad = 20,
-     .gap = 10,
+     .gap = DF_GAP_GROUP,
      .flags = UI_CAPTION,
      .state = offsetof(df_generic_dialog_block, root)},
-	DF_DIALOG_CONTENT(5, 10),
-	{.kind = UI_ROW, .children = 2, .gap = 10, .align = UI_ALIGN_CENTRE},
-	{.kind = UI_ICON,
-     .id = DF_DLG_ID_ICON,
-     .width = 24,
-     .height = 24,
-     .state = (uint32_t)offsetof(df_generic_dialog_block, icon)},
-	{.kind = UI_LABEL,
-     .id = DF_DLG_ID_TITLE,
-     .grow = 1,
-     .state = (uint32_t)offsetof(df_generic_dialog_block, title),
-     .buffer = (uint32_t)offsetof(df_generic_dialog_block, title_buf),
-     .capacity = (uint32_t)sizeof(((df_generic_dialog_block*)0)->title_buf),
-     .style = UI_TEXT_HEADING,
-     .flags = UI_WRAP},
+	DF_DIALOG_CONTENT(4, DF_GAP_GROUP),
 	{.kind = UI_SEPARATOR, .id = DF_DLG_ID_TOP_SEP, .state = (uint32_t)offsetof(df_generic_dialog_block, top_sep)},
 	{.kind = UI_SCROLL,
      .id = DF_DLG_ID_BODY_SCROLL,
@@ -123,7 +109,13 @@ static const ui_def df_generic_dialog_def[] = {
      .max_height = 520,
      .grow = 1,
      .state = (uint32_t)offsetof(df_generic_dialog_block, body_scroll)},
-	{.kind = UI_COLUMN, .children = 3, .gap = 8},
+	{.kind = UI_ROW, .children = 2, .gap = 12, .align = UI_ALIGN_START},
+	{.kind = UI_ICON,
+     .id = DF_DLG_ID_ICON,
+     .width = 24,
+     .height = 24,
+     .state = (uint32_t)offsetof(df_generic_dialog_block, icon)},
+	{.kind = UI_COLUMN, .children = 3, .grow = 1, .gap = DF_GAP_CONTROL},
 	{.kind = UI_MARKDOWN,
      .id = DF_DLG_ID_TEXT,
      .state = (uint32_t)offsetof(df_generic_dialog_block, text),
@@ -132,6 +124,7 @@ static const ui_def df_generic_dialog_def[] = {
      .flags = UI_WRAP | UI_NO_FOCUS},
 	{.kind = UI_FORM,
      .id = DF_DLG_ID_INPUT,
+     .gap = DF_GAP_CONTROL,
      .state = (uint32_t)offsetof(df_generic_dialog_block, form),
      .buffer = (uint32_t)offsetof(df_generic_dialog_block, form_edit_buf),
      .capacity = (uint32_t)sizeof(((df_generic_dialog_block*)0)->form_edit_buf),
@@ -171,6 +164,15 @@ static const ui_def df_generic_dialog_def[] = {
      .state = (uint32_t)offsetof(df_generic_dialog_block, btn[3]),
      .buffer = (uint32_t)offsetof(df_generic_dialog_block, btn_buf[3]),
      .capacity = (uint32_t)sizeof(((df_generic_dialog_block*)0)->btn_buf[3])},
+	{.kind = UI_ROW, .children = 2, .dock = UI_TOP, .gap = 10, .align = UI_ALIGN_CENTRE},
+	{.kind = UI_LABEL,
+     .id = DF_DLG_ID_TITLE,
+     .grow = 1,
+     .state = (uint32_t)offsetof(df_generic_dialog_block, title),
+     .buffer = (uint32_t)offsetof(df_generic_dialog_block, title_buf),
+     .capacity = (uint32_t)sizeof(((df_generic_dialog_block*)0)->title_buf),
+     .style = UI_TEXT_HEADING,
+     .flags = UI_WRAP},
 	DF_DIALOG_CLOSE(df_generic_dialog_block, close_btn, DF_DLG_ID_CLOSE, UI_NO_FOCUS),
 };
 
@@ -178,26 +180,20 @@ static const ui_def df_status_dialog_def[] = {
 	{.kind = UI_DOCK,
      .children = 2,
      .pad = 20,
-     .gap = 12,
+     .gap = DF_GAP_GROUP,
      .flags = UI_CAPTION,
      .state = offsetof(df_status_dialog_block, root)},
-	DF_DIALOG_CONTENT(3, 12),
+	DF_DIALOG_CONTENT(2, DF_GAP_GROUP),
 	{.kind = UI_ROW, .children = 2, .gap = 10, .align = UI_ALIGN_CENTRE},
 	{.kind = UI_ICON,
      .id = DF_STATUS_ID_ICON,
      .width = 24,
      .height = 24,
      .state = (uint32_t)offsetof(df_status_dialog_block, icon)},
-	{.kind = UI_LABEL,
-     .id = DF_STATUS_ID_TEXT,
-     .grow = 1,
-     .state = (uint32_t)offsetof(df_status_dialog_block, text),
-     .buffer = (uint32_t)offsetof(df_status_dialog_block, text_buf),
-     .capacity = (uint32_t)sizeof(((df_status_dialog_block*)0)->text_buf),
-     .flags = UI_WRAP},
 	{.kind = UI_PROGRESS,
      .id = DF_STATUS_ID_PROGRESS,
      .height = 8,
+     .grow = 1,
      .state = (uint32_t)offsetof(df_status_dialog_block, progress),
      .max = 1000.0},
 	{.kind = UI_ROW, .children = 1, .align = UI_JUSTIFY_CENTRE},
@@ -208,6 +204,15 @@ static const ui_def df_status_dialog_def[] = {
      .buffer = (uint32_t)offsetof(df_status_dialog_block, cancel_buf),
      .capacity = (uint32_t)sizeof(((df_status_dialog_block*)0)->cancel_buf),
      .flags = UI_CANCEL},
+	{.kind = UI_ROW, .children = 2, .dock = UI_TOP, .gap = 10, .align = UI_ALIGN_CENTRE},
+	{.kind = UI_LABEL,
+     .id = DF_STATUS_ID_TEXT,
+     .grow = 1,
+     .state = (uint32_t)offsetof(df_status_dialog_block, text),
+     .buffer = (uint32_t)offsetof(df_status_dialog_block, text_buf),
+     .capacity = (uint32_t)sizeof(((df_status_dialog_block*)0)->text_buf),
+     .style = UI_TEXT_HEADING,
+     .flags = UI_WRAP},
 	DF_DIALOG_CLOSE(df_status_dialog_block, close_btn, DF_STATUS_ID_CLOSE, 0),
 };
 
@@ -459,33 +464,6 @@ static uint32_t generic_escape_button(void)
 	return state.generic_button_count == 1 ? 0 : UINT32_MAX;
 }
 
-/* An existing Close keeps its result and its default/Escape roles, but appears only in the top dock. */
-static void generic_place_close(void)
-{
-	const dd_string close = df_tt(DF_T_BUTTON_CLOSE);
-	for (uint32_t i = 0; i < state.generic_button_count; ++i)
-	{
-		if (!dd_string_eq(df_cs(state.generic.btn_buf[i]), close))
-		{
-			continue;
-		}
-		ui_def* const top = &state.generic_def[(sizeof state.generic_def / sizeof state.generic_def[0]) - 1];
-		for (size_t j = 0; j < sizeof state.generic_def / sizeof state.generic_def[0]; ++j)
-		{
-			ui_def* const button = &state.generic_def[j];
-			if (button->id == DF_DLG_ID_BTN_0 + i)
-			{
-				const ui_def hidden = *top;
-				*top = *button;
-				top->icon = DF_ICON_CLOSE;
-				*button = hidden;
-				button->flags = UI_HIDDEN;
-				return;
-			}
-		}
-	}
-}
-
 static uint32_t generic_dialog_fn(void* app, ui_view* view, const ui_event* e, ui_reply* reply)
 {
 	(void)app;
@@ -533,7 +511,9 @@ static uint32_t generic_dialog_fn(void* app, ui_view* view, const ui_event* e, u
 			}
 			if (e->in.input.key == UI_KEY_ESCAPE)
 			{
-				state.generic_result = DF_DIALOG_CANCEL;
+				const uint32_t escape = generic_escape_button();
+				state.generic_result = escape == UINT32_MAX ? (uint32_t)DF_DIALOG_CANCEL
+				                                            : state.generic_buttons[escape];
 				state.generic_answered = true;
 				ui_view_close(view);
 				return UI_DONE;
@@ -676,7 +656,8 @@ static dd_status dialog_show_ex_in_window(ui_window* w, const df_dialog_spec* sp
 			ui_def* const input = &state.generic_def[i];
 			if (input->id == DF_DLG_ID_INPUT)
 			{
-				input->kind = UI_TEXT_AREA;
+				input->kind = UI_EDIT;
+				input->style = UI_EDIT_MULTILINE;
 				input->state = (uint32_t)offsetof(df_generic_dialog_block, area);
 				input->label = spec->multiline_label;
 				input->height = 120;
@@ -711,8 +692,6 @@ static dd_status dialog_show_ex_in_window(ui_window* w, const df_dialog_spec* sp
 		df_text_copy(dd_slice_of(state.generic.btn_buf[0], sizeof state.generic.btn_buf[0]), df_tt(DF_T_BUTTON_OK));
 		state.generic_button_count = 1;
 	}
-	generic_place_close();
-
 	state.generic_default_button = spec->default_button != 0 ? spec->default_button : state.generic_buttons[0];
 	state.generic_shows_work = spec->shows_work;
 	state.generic_answered = false;

@@ -79,7 +79,16 @@ enum
 {
 	DF_CROP_MAX_WORKERS = 2,
 	DF_CROP_KEY_CAP = 512,
-	DF_FACES_ROW_MAX = 4096
+	DF_FACES_ROW_MAX = 4096,
+	DF_PEOPLE_WIDTH = 208,
+	DF_PEOPLE_MIN_WIDTH = 160
+};
+
+enum
+{
+	PEOPLE_PERSON,
+	PEOPLE_CHILD,
+	PEOPLE_SURNAME
 };
 
 /* ---- Crop queue & cache -------------------------------------------------------------------------------------- */
@@ -1250,28 +1259,23 @@ static void crop_deliver_ui(void* block)
 					{
 						preview_cut = true;
 					}
-					else
+					const df_face_cell* cells = (const df_face_cell*)g_faces.cells.p;
+					for (size_t k = 0; k < g_faces.cells.count; ++k)
 					{
-						const df_face_cell* cells = (const df_face_cell*)g_faces.cells.p;
-						for (size_t k = 0; k < g_faces.cells.count; ++k)
+						if (dd_string_eq(cells[k].str_key, res[i].key))
 						{
-							if (dd_string_eq(cells[k].str_key, res[i].key))
-							{
-								ui_changed(&g_faces.block.view, DF_FACES_ID_FACES_TILES, cells[k].key);
-							}
+							ui_changed(&g_faces.block.view, DF_FACES_ID_FACES_TILES, cells[k].key);
 						}
-						const df_face_row* rows = (const df_face_row*)g_faces.rows.p;
-						for (size_t k = 0; k < g_faces.rows.count; ++k)
+					}
+					const df_face_row* rows = (const df_face_row*)g_faces.rows.p;
+					for (size_t k = 0; k < g_faces.rows.count; ++k)
+					{
+						for (uint32_t pi = 0; pi < rows[k].preview_count; ++pi)
 						{
-							if (rows[k].preview_count > 0)
+							if (dd_string_eq(rows[k].preview_keys[pi], res[i].key))
 							{
-								char rkey_buf[DF_CROP_KEY_CAP];
-								dd_string rkey = df_faces_crop_key(&rows[k].previews[0],
-								                                   dd_slice_of(rkey_buf, sizeof rkey_buf));
-								if (dd_string_eq(rkey, res[i].key))
-								{
-									ui_changed(&g_faces.block.view, DF_FACES_ID_PEOPLE_LIST, rows[k].key);
-								}
+								ui_changed(&g_faces.block.view, DF_FACES_ID_PEOPLE_LIST, rows[k].key);
+								break;
 							}
 						}
 					}
@@ -1680,8 +1684,13 @@ static void request_crops(df_view_state* s)
 	df_array wants;
 	df_array_init(&wants, sizeof(df_crop_wanted));
 
+	/* Keep one extra page on either side, not three full-size crops for every person in the collection. */
+	const ui_items* people = &g_faces.block.people_list.items;
+	const size_t page = people->shown != 0 ? people->shown : 16u;
+	const size_t start = people->first > page ? people->first - page : 0;
+	const size_t end = people->first + 2 * page;
 	const df_face_row* rows = (const df_face_row*)g_faces.rows.p;
-	for (size_t i = 0; i < g_faces.rows.count; ++i)
+	for (size_t i = start; i < end && i < g_faces.rows.count; ++i)
 	{
 		for (uint32_t pi = 0; pi < rows[i].preview_count; ++pi)
 		{
@@ -1690,8 +1699,7 @@ static void request_crops(df_view_state* s)
 			{
 				continue;
 			}
-			char kbuf[DF_CROP_KEY_CAP];
-			dd_string key = df_intern(df_faces_crop_key(sh, dd_slice_of(kbuf, sizeof kbuf)));
+			const dd_string key = rows[i].preview_keys[pi];
 			df_crop_cache_entry* ce = find_crop_entry(key);
 			if (ce != NULL)
 			{
@@ -1922,33 +1930,30 @@ typedef struct df_model_build_task
 	const df_face_store* store;
 	const df_overview* overview;
 	df_faces_scope scope;
+	const df_faces_view_model* model; /* the worker's result */
+	df_ui_parcel parcel;              /* the delivery that settles g_faces.building */
 } df_model_build_task;
 
-typedef struct df_model_build_result
-{
-	uint64_t request;
-	const df_faces_view_model* model;
-} df_model_build_result;
+static void df_model_build_task_release(void* block);
 
-static void model_built_ui(dd_view_u8 payload)
+static void model_built_ui(df_ui_parcel* parcel)
 {
-	if (payload.len != sizeof(df_model_build_result))
-	{
-		return;
-	}
-	df_model_build_result res;
-	memcpy(&res, payload.p, sizeof res);
+	df_model_build_task* task = (df_model_build_task*)((uint8_t*)parcel - offsetof(df_model_build_task, parcel));
+	const uint64_t request = task->request;
+	const df_faces_view_model* model = task->model;
+	task->model = NULL; /* moved out: the release skips it */
+	df_model_build_task_release(task);
 	g_faces.building = false;
 
-	if (res.model != NULL && res.request == g_faces.model_request && g_faces.active)
+	if (model != NULL && request == g_faces.model_request && g_faces.active)
 	{
 		if (g_faces.holding_rows)
 		{
 			df_faces_view_model_release(g_faces.pending_model);
-			g_faces.pending_model = res.model;
+			g_faces.pending_model = model;
 			return;
 		}
-		if (g_faces.model == NULL || g_faces.model->store != res.model->store)
+		if (g_faces.model == NULL || g_faces.model->store != model->store)
 		{
 			clear_crops_cache();
 			memset(&g_faces.preview_face, 0, sizeof g_faces.preview_face);
@@ -1960,12 +1965,12 @@ static void model_built_ui(dd_view_u8 payload)
 			g_faces.unknown_order.next = 0;
 		}
 		df_faces_view_model_release(g_faces.model);
-		g_faces.model = res.model;
+		g_faces.model = model;
 		build_rows_internal(df_view_state_instance());
 	}
 	else
 	{
-		df_faces_view_model_release(res.model);
+		df_faces_view_model_release(model);
 	}
 
 	if (g_faces.build_again)
@@ -1980,6 +1985,7 @@ static void df_model_build_task_release(void* block)
 	df_model_build_task* task = (df_model_build_task*)block;
 	df_face_store_release(task->store);
 	df_overview_release(task->overview);
+	df_faces_view_model_release(task->model);
 	dd_free(df_alloc(), task, sizeof *task);
 }
 
@@ -1987,18 +1993,15 @@ static void model_build_worker(void* block)
 {
 	df_model_build_task* task = (df_model_build_task*)block;
 
-	const df_faces_view_model* model = df_make_faces_view_model(task->index, task->store, task->overview, NULL, NULL,
-	                                                            task->scope);
+	task->model = df_make_faces_view_model(task->index, task->store, task->overview, NULL, NULL, task->scope);
+	df_face_store_release(task->store);
+	task->store = NULL;
+	df_overview_release(task->overview);
+	task->overview = NULL;
 
-	df_model_build_result res;
-	res.request = task->request;
-	res.model = model;
-	df_model_build_task_release(task);
-
-	if (df_ui_post(model_built_ui, DF_PAYLOAD(res)) != DD_OK)
-	{
-		df_faces_view_model_release(res.model);
-	}
+	/* A parcel, never refused: only its delivery clears g_faces.building, which would otherwise hold every later
+	   build. */
+	df_ui_post_parcel(&task->parcel, model_built_ui);
 }
 
 void df_view_faces_request_model(df_view_state* s)
@@ -2028,6 +2031,7 @@ void df_view_faces_request_model(df_view_state* s)
 	task->store = df_face_search_store(fs);
 	task->overview = df_face_search_current_overview(fs);
 	task->scope = g_faces.scope;
+	task->model = NULL;
 
 	if (df_async_post_owned(DF_QUEUE_SIDEBAR, model_build_worker, task, df_model_build_task_release) != DD_OK)
 	{
@@ -2276,6 +2280,8 @@ static void row_add_preview(df_face_row* r, const df_faces_shown* sample)
 	{
 		r->face = *sample;
 	}
+	char key[DF_CROP_KEY_CAP];
+	r->preview_keys[r->preview_count] = df_intern(df_faces_crop_key(sample, dd_slice_of(key, sizeof key)));
 	r->previews[r->preview_count++] = *sample;
 }
 
@@ -2715,6 +2721,7 @@ static void build_rows_internal(df_view_state* s)
 				fr->alone = false;
 				fr->r.surname = df_intern(fam);
 				fr->r.depth = 1;
+				fr->r.template_index = PEOPLE_CHILD;
 				fr->by = fr->r.surname;
 			}
 			else
@@ -2749,9 +2756,12 @@ static void build_rows_internal(df_view_state* s)
 				df_array_init(&hdr->overview_people, sizeof(int32_t));
 				df_array_init(&hdr->file_people, sizeof(int32_t));
 				hdr->what = DF_FACE_ROW_SURNAME;
+				hdr->template_index = PEOPLE_SURNAME;
 				hdr->surname = last_surname;
 				hdr->has_children = true;
-				hdr->icon = df_view_faces_surname_collapsed(last_surname) ? DF_ICON_RIGHT : DF_ICON_DOWN;
+				const bool collapsed = df_view_faces_surname_collapsed(last_surname);
+				hdr->icon = collapsed ? DF_ICON_RIGHT : DF_ICON_DOWN;
+				hdr->ui_state = collapsed ? 0 : UI_ITEM_EXPANDED;
 				df_text_copy(dd_slice_of(hdr->title, sizeof hdr->title), last_surname);
 				char sbuf[DF_NAME_CAP + 8];
 				hdr->str_key = df_intern(make_lower_prefixed_key("s:", last_surname, dd_slice_of(sbuf, sizeof sbuf)));
@@ -3447,14 +3457,54 @@ static void build_cells_internal(df_view_state* s, bool has_focus_face, uint32_t
 
 /* ---- Libdesktop bindings & view definitions ------------------------------------------------------------------- */
 
+enum
+{
+	PEOPLE_KEY = 1,
+	PEOPLE_TITLE,
+	PEOPLE_DETAIL,
+	PEOPLE_ICON,
+	PEOPLE_PREVIEWS
+};
+
 static const ui_field people_fields[] = {
 	{.use = UI_USE_KEY, .type = UI_TYPE_U64, .at = offsetof(df_face_row, key)},
 	{.use = UI_USE_TITLE, .type = UI_TYPE_CHARS, .at = offsetof(df_face_row, title), .size = DF_NAME_CAP},
 	{.use = UI_USE_SUBTITLE, .type = UI_TYPE_CHARS, .at = offsetof(df_face_row, detail), .size = DF_LINE_CAP},
 	{.use = UI_USE_ICON, .type = UI_TYPE_U32, .at = offsetof(df_face_row, icon)},
+	{.use = UI_USE_VALUE, .type = UI_TYPE_U32, .at = offsetof(df_face_row, preview_count)},
+	{.use = UI_USE_TEMPLATE, .type = UI_TYPE_U8, .at = offsetof(df_face_row, template_index)},
 	{.use = UI_USE_DEPTH, .type = UI_TYPE_U8, .at = offsetof(df_face_row, depth)},
 	{.use = UI_USE_HAS_CHILDREN, .type = UI_TYPE_BOOL, .at = offsetof(df_face_row, has_children)},
 	{.use = UI_USE_STATE, .type = UI_TYPE_U8, .at = offsetof(df_face_row, ui_state)},
+};
+
+static const ui_def person_row[] = {
+	{.kind = UI_ROW, .children = 2, .pad_x = 4, .gap = 8},
+	{.kind = UI_PICTURE, .style = UI_PICTURE_STACK, .field = PEOPLE_PREVIEWS, .height = 40},
+	{.kind = UI_COLUMN, .children = 2, .grow = 1, .gap = DF_GAP_NOTE, .align = UI_JUSTIFY_CENTRE},
+	{.kind = UI_LABEL, .field = PEOPLE_TITLE},
+	{.kind = UI_LABEL, .field = PEOPLE_DETAIL, .style = UI_TEXT_MUTED},
+};
+
+static const ui_def child_row[] = {
+	{.kind = UI_ROW, .children = 3, .pad_x = 4, .gap = 8},
+	{.kind = UI_SPACER, .width = 2},
+	{.kind = UI_PICTURE, .style = UI_PICTURE_STACK, .field = PEOPLE_PREVIEWS, .height = 40},
+	{.kind = UI_COLUMN, .children = 2, .grow = 1, .gap = DF_GAP_NOTE, .align = UI_JUSTIFY_CENTRE},
+	{.kind = UI_LABEL, .field = PEOPLE_TITLE},
+	{.kind = UI_LABEL, .field = PEOPLE_DETAIL, .style = UI_TEXT_MUTED},
+};
+
+static const ui_def surname_row[] = {
+	{.kind = UI_ROW, .children = 2, .pad_x = 4, .gap = 8},
+	{.kind = UI_ICON, .field = PEOPLE_ICON},
+	{.kind = UI_LABEL, .field = PEOPLE_TITLE, .grow = 1},
+};
+
+static const ui_template people_templates[] = {
+	[PEOPLE_PERSON] = {.def = person_row, .count = sizeof person_row / sizeof person_row[0], .height = 50},
+	[PEOPLE_CHILD] = {.def = child_row, .count = sizeof child_row / sizeof child_row[0], .height = 50},
+	[PEOPLE_SURNAME] = {.def = surname_row, .count = sizeof surname_row / sizeof surname_row[0], .height = 32},
 };
 
 static const ui_field faces_fields[] = {
@@ -3480,23 +3530,25 @@ static const ui_def faces_view_def[] = {
      .children = 2,
      .id = DF_FACES_ID_SPLIT,
      .style = UI_SPLIT_ROW,
+     .min = DF_PEOPLE_MIN_WIDTH,
      .flags = UI_POINTER,
      .state = offsetof(df_faces_view_block, split)},
 	{.kind = UI_COLUMN,
      .children = 5,
      .id = DF_FACES_ID_PEOPLE_COL,
-     .width = 220,
-     .min_width = 160,
+     .width = DF_PEOPLE_WIDTH,
      .pad = 8,
-     .gap = 4,
+     .gap = DF_GAP_CONTROL,
      .flags = UI_PANEL,
      .state = offsetof(df_faces_view_block, people_col)},
 	{.kind = UI_LABEL,
      .id = DF_FACES_ID_PEOPLE_TITLE,
+     .style = UI_TEXT_HEADING,
      .label = DF_T_FACES_PEOPLE,
      .state = offsetof(df_faces_view_block, people_title)},
 	{.kind = UI_LABEL,
      .id = DF_FACES_ID_PEOPLE_SUBTITLE,
+     .style = UI_TEXT_MUTED,
      .label = DF_T_COLLECTION_TITLE,
      .state = offsetof(df_faces_view_block, people_subtitle)},
 	{.kind = UI_LABEL,
@@ -3512,6 +3564,7 @@ static const ui_def faces_view_def[] = {
      .state = offsetof(df_faces_view_block, clear_filter)},
 	{.kind = UI_LIST,
      .id = DF_FACES_ID_PEOPLE_LIST,
+     .style = UI_LIST_ROUNDED | UI_LIST_DISCLOSURE,
      .grow = 1,
      .flags = UI_DROP | UI_TOOLTIP | UI_SCROLL_SPLIT_RAIL,
      .state = offsetof(df_faces_view_block, people_list)},
@@ -3520,7 +3573,7 @@ static const ui_def faces_view_def[] = {
      .id = DF_FACES_ID_FACES_COL,
      .grow = 1,
      .pad = 12,
-     .gap = 6,
+     .gap = DF_GAP_CONTROL,
      .state = offsetof(df_faces_view_block, faces_col)},
 	{.kind = UI_BUTTON,
      .id = DF_FACES_ID_FACES_TITLE_BTN,
@@ -3538,6 +3591,8 @@ static const ui_def faces_view_def[] = {
 	{.kind = UI_ROW, .children = 2, .gap = 8, .align = UI_ALIGN_CENTRE},
 	{.kind = UI_LABEL,
      .id = DF_FACES_ID_FACES_DETAIL,
+     .flags = UI_WRAP,
+     .grow = 1,
      .state = offsetof(df_faces_view_block, faces_detail),
      .buffer = offsetof(df_faces_view_block, faces_detail_buf),
      .capacity = sizeof(((df_faces_view_block*)0)->faces_detail_buf)},
@@ -3551,7 +3606,7 @@ static const ui_def faces_view_def[] = {
 	{.kind = UI_COLUMN,
      .children = 2,
      .id = DF_FACES_ID_TURN_ON_BOX,
-     .gap = 8,
+     .gap = DF_GAP_CONTROL,
      .flags = UI_HIDDEN,
      .state = offsetof(df_faces_view_block, turn_on_box)},
 	{.kind = UI_LABEL,
@@ -3593,11 +3648,11 @@ static const ui_def faces_panel_def[] = {
      .id = DF_FACES_PANEL_ID_SCROLL,
      .style = UI_SCROLL_VERTICAL,
      .state = offsetof(df_faces_panel_block, scroll)},
-	{.kind = UI_COLUMN, .children = 15, .pad = 8, .gap = 6, .state = offsetof(df_faces_panel_block, root)},
+	{.kind = UI_COLUMN, .children = 15, .pad = 8, .gap = DF_GAP_CONTROL, .state = offsetof(df_faces_panel_block, root)},
 	{.kind = UI_COLUMN,
      .children = 2,
      .pad = 8,
-     .gap = 4,
+     .gap = DF_GAP_CONTROL,
      .flags = UI_PANEL,
      .state = offsetof(df_faces_panel_block, header)},
 	{.kind = UI_ROW, .children = 2, .gap = 8},
@@ -3712,6 +3767,8 @@ static void bind_collections(void)
 {
 	bind_records(DF_FACES_ID_PEOPLE_LIST, (ui_binding){
 											  .fields = people_fields,
+											  .templates = people_templates,
+											  .template_count = sizeof people_templates / sizeof people_templates[0],
 											  .field_count = (uint32_t)(sizeof people_fields / sizeof people_fields[0]),
 											  .records = g_faces.rows.p,
 											  .count = (uint32_t)g_faces.rows.count,
@@ -3837,14 +3894,12 @@ static void update_bars_and_links(df_view_state* s)
 
 /* ---- Queries & callbacks ------------------------------------------------------------------------------------- */
 
-static uint32_t answer_picture_query(df_view_state* s, const df_faces_shown* sh, ui_reply* reply)
+static uint32_t answer_picture_query(df_view_state* s, dd_string key, ui_reply* reply)
 {
-	if (sh->path.len == 0)
+	if (key.len == 0)
 	{
 		return UI_DEFAULT;
 	}
-	char kbuf[DF_CROP_KEY_CAP];
-	dd_string key = df_faces_crop_key(sh, dd_slice_of(kbuf, sizeof kbuf));
 	df_crop_cache_entry* ce = find_crop_entry(key);
 	if (ce != NULL && ce->image != NULL)
 	{
@@ -3890,11 +3945,35 @@ static void toggle_surname_row(df_view_state* s, int32_t idx)
 static uint32_t faces_view_fn(void* app, ui_view* view, const ui_event* e, ui_reply* reply)
 {
 	(void)app;
-	(void)view;
 	df_view_state* s = df_view_state_instance();
 
 	switch (e->type)
 	{
+	case UI_EV_OPENED:
+	case UI_EV_RESIZED:
+	{
+		const float preferred = df_setting()->faces.groups_width > 0 ? (float)df_setting()->faces.groups_width
+		                                                             : (float)DF_PEOPLE_WIDTH;
+		const float limit = view->bounds.width * 0.5f;
+		g_faces.block.split.position = limit > 0.0f && preferred > limit ? limit : preferred;
+		ui_update(view, DF_FACES_ID_SPLIT);
+		return UI_DONE;
+	}
+
+	case UI_EV_COMMIT:
+		if (e->id == DF_FACES_ID_SPLIT)
+		{
+			const int32_t limit = (int32_t)(view->bounds.width * 0.5f);
+			const int32_t width = df_clamp_i32((int32_t)lround(e->in.number), DF_PEOPLE_MIN_WIDTH,
+			                                   limit > DF_PEOPLE_MIN_WIDTH ? limit : DF_PEOPLE_MIN_WIDTH);
+			df_setting()->faces.groups_width = width;
+			g_faces.block.split.position = (float)width;
+			ui_update(view, DF_FACES_ID_SPLIT);
+			df_frame_invalidate_view(DF_VIEW_INVALID_OPTIONS_SAVE);
+			return UI_DONE;
+		}
+		break;
+
 	case UI_EV_POSTED:
 		if (df_view_faces_actions_handle_post(s, view, &e->in.posted))
 		{
@@ -4048,7 +4127,7 @@ static uint32_t faces_view_fn(void* app, ui_view* view, const ui_event* e, ui_re
 		break;
 
 	case UI_EV_RANGE:
-		if (e->id == DF_FACES_ID_FACES_TILES && g_faces.active)
+		if ((e->id == DF_FACES_ID_PEOPLE_LIST || e->id == DF_FACES_ID_FACES_TILES) && g_faces.active)
 		{
 			request_crops(s);
 			return UI_DONE;
@@ -4061,9 +4140,9 @@ static uint32_t faces_view_fn(void* app, ui_view* view, const ui_event* e, ui_re
 			const df_face_row* rows = (const df_face_row*)g_faces.rows.p;
 			for (size_t i = 0; i < g_faces.rows.count; ++i)
 			{
-				if (rows[i].key == e->item && rows[i].preview_count > 0)
+				if (rows[i].key == e->item && e->in.stack.index < rows[i].preview_count)
 				{
-					return answer_picture_query(s, &rows[i].previews[0], reply);
+					return answer_picture_query(s, rows[i].preview_keys[e->in.stack.index], reply);
 				}
 			}
 			return UI_DEFAULT;
@@ -4075,7 +4154,7 @@ static uint32_t faces_view_fn(void* app, ui_view* view, const ui_event* e, ui_re
 			{
 				if (cells[i].key == e->item)
 				{
-					return answer_picture_query(s, &cells[i].shown, reply);
+					return answer_picture_query(s, cells[i].str_key, reply);
 				}
 			}
 			return UI_DEFAULT;
@@ -5575,7 +5654,8 @@ void df_view_faces_click_cell_for_tests(df_view_state* s, int32_t cell, bool shi
 void df_view_faces_layout_for_tests(df_view_state* s, ld_size size)
 {
 	(void)s;
-	const float groups_w = (float)df_setting()->faces.groups_width;
+	const float groups_w = df_setting()->faces.groups_width > 0 ? (float)df_setting()->faces.groups_width
+	                                                            : (float)DF_PEOPLE_WIDTH;
 	g_faces.block.people_list.control.bounds = (ld_rectf){0.0f, 0.0f, groups_w, (float)size.height};
 	const float faces_w = (float)size.width - groups_w;
 	g_faces.block.faces_tiles.control.bounds = (ld_rectf){groups_w, 0.0f, faces_w > 0.0f ? faces_w : (float)size.width,
@@ -5697,7 +5777,7 @@ dd_string df_view_faces_status(void)
 bool df_view_faces_render_people_for_tests(df_view_state* s, ld_size size, dd_slice_u8 out_long, dd_slice_u8 out_short)
 {
 	df_view_faces_layout_for_tests(s, size);
-	const int32_t gw = df_setting()->faces.groups_width > 0 ? df_setting()->faces.groups_width : 200;
+	const int32_t gw = (int32_t)g_faces.block.people_list.control.bounds.width;
 	const size_t max_chars = (size_t)(gw > 60 ? (gw - 48) / 8 : 8);
 
 	const df_face_row* rows = (const df_face_row*)g_faces.rows.p;

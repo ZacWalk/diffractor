@@ -227,6 +227,61 @@ dd_status df_command_line_parse(df_command_line* cl, dd_string command_line_text
 	return st;
 }
 
+dd_status df_command_line_parse_args(df_command_line* cl, dd_view_string args)
+{
+	LD_CHECK(cl != NULL);
+	df_command_line_reset(cl);
+	if (args.len <= 1)
+	{
+		return DD_OK;
+	}
+
+	dd_string stack[128];
+	dd_arena scratch;
+	dd_arena_init_growable(&scratch, df_alloc(), 0);
+	const size_t count = args.len - 1;
+	dd_string* parts = stack;
+	if (count > sizeof stack / sizeof stack[0])
+	{
+		size_t bytes = 0;
+		parts = dd_mul_size(count, sizeof(dd_string), &bytes)
+		            ? (dd_string*)dd_arena_alloc(&scratch, bytes, _Alignof(dd_string))
+		            : NULL;
+	}
+
+	dd_status st = parts != NULL ? DD_OK : DD_NO_MEMORY;
+	size_t used = 0;
+	size_t kept = 0;
+	for (size_t i = 1; st == DD_OK && i < args.len; ++i)
+	{
+		const dd_string a = args.p[i];
+		if (a.len == 0)
+		{
+			continue;
+		}
+		/* Each argument is kept whole, with its zero byte, in raw_text, which the agent's views point into. */
+		if (a.len >= sizeof cl->raw_text - used)
+		{
+			st = DD_TOO_LARGE;
+			break;
+		}
+		memcpy(cl->raw_text + used, a.p, a.len);
+		cl->raw_text[used + a.len] = '\0';
+		parts[kept++] = dd_string_make((const uint8_t*)cl->raw_text + used, a.len);
+		used += a.len + 1;
+	}
+	if (st == DD_OK)
+	{
+		st = parse_command_line_parts(cl, (dd_view_string){parts, kept});
+	}
+	dd_arena_free(&scratch);
+	if (st != DD_OK)
+	{
+		df_command_line_reset(cl);
+	}
+	return st;
+}
+
 dd_string df_command_line_format_restart(const df_command_line* cl, dd_slice_u8 out)
 {
 	LD_CHECK(cl != NULL);

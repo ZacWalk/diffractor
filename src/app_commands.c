@@ -37,6 +37,7 @@
 #include "libdesktop/sys/volume.h"
 #include "libdesktop/text/date.h"
 #include "libdesktop/text/number.h"
+#include "libdesktop/text/strings.h"
 #include "libdesktop/ui/agent.h"
 #include "model.h"
 #include "model_bulk_change.h"
@@ -83,7 +84,6 @@ static char cmd_disabled_reasons[DF_COMMAND_COUNT][DF_LINE_CAP];
 static char cmd_toolbar_text[DF_COMMAND_COUNT][DF_LINE_CAP];
 static bool cmd_has_toolbar_text[DF_COMMAND_COUNT];
 static uint32_t cmd_icons[DF_COMMAND_COUNT];
-static bool cmd_toggle_details_state = false;
 
 static uint32_t track_commands_buf[DF_MAX_TRACK_COMMANDS];
 static size_t track_commands_len = 0;
@@ -1954,6 +1954,19 @@ df_command df_commands_task_view_run_command(const df_view_state* s)
 
 /* ---- State evaluation (port of update_button_state) -------------------------------------------------------- */
 
+static bool all_groups_show_details(const df_view_state* s)
+{
+	for (size_t i = 0; i < s->listing.groups.count; ++i)
+	{
+		const df_item_group* group = df_array_at(&s->listing.groups, i);
+		if (group->display != DF_ITEM_GROUP_DISPLAY_DETAIL)
+		{
+			return false;
+		}
+	}
+	return s->listing.groups.count != 0;
+}
+
 void df_commands_update_state(void)
 {
 	df_view_state* s = df_view_state_instance();
@@ -2181,7 +2194,7 @@ void df_commands_update_state(void)
 	set_cmd_enable(DF_CMD_EDIT_PASTE, is_items_view && has_save_folder);
 	set_cmd_enable(DF_CMD_ENGLISH, true);
 	set_cmd_enable(DF_CMD_EXIT, is_media_or_items_view && !s->is_full_screen);
-	set_cmd_enable(DF_CMD_FAVORITE, is_media_or_items_view);
+	set_cmd_enable(DF_CMD_FAVORITE, is_media_or_items_view && !df_search_is_empty(&s->search));
 
 	const bool filtering_faces = view_mode == DF_VIEW_TYPE_FACES;
 	set_cmd_enable(DF_CMD_FILTER_ITEMS, is_items_view || (is_idle && filtering_faces));
@@ -2234,7 +2247,7 @@ void df_commands_update_state(void)
 	set_cmd_enable(DF_CMD_OPTION_HIGHLIGHT_LARGE_ITEMS, is_items_view);
 	set_cmd_enable(DF_CMD_OPTION_SCALE_UP, is_media_or_items_view);
 	set_cmd_enable(DF_CMD_OPTION_SHOW_ROTATED, is_media_or_items_view);
-	set_cmd_enable(DF_CMD_OPTION_TOGGLE_DETAILS, is_items_view);
+	set_cmd_enable(DF_CMD_OPTION_TOGGLE_DETAILS, is_items_view && s->listing.groups.count != 0);
 	set_cmd_enable(DF_CMD_OPTION_TOGGLE_ITEM_SIZE, is_items_view);
 	set_cmd_enable(DF_CMD_OPTIONS, is_media_or_items_view);
 	set_cmd_enable(DF_CMD_OPTIONS_SIDEBAR, is_media_or_items_view);
@@ -2564,7 +2577,7 @@ void df_commands_update_state(void)
 	set_cmd_checked(DF_CMD_FILTER_AUDIO, df_filter_has_group(&s->filter, &df_file_group_audio));
 	set_cmd_checked(DF_CMD_LARGE_FONT, st->large_font);
 	set_cmd_checked(DF_CMD_VIEW_FULLSCREEN, s->is_full_screen);
-	set_cmd_checked(DF_CMD_OPTION_TOGGLE_DETAILS, cmd_toggle_details_state);
+	set_cmd_checked(DF_CMD_OPTION_TOGGLE_DETAILS, all_groups_show_details(s));
 	set_cmd_checked(DF_CMD_VIEW_FAVORITE_TAGS, st->sidebar.show_favorite_tags_only);
 
 	set_cmd_checked(DF_CMD_GROUP_ALBUM, s->group_order == DF_GROUP_BY_ALBUM_SHOW);
@@ -2593,7 +2606,7 @@ void df_commands_update_state(void)
 	set_cmd_checked(DF_CMD_SORT_DATE_ORIGINAL, s->sort_order == DF_SORT_BY_DATE_ORIGINAL);
 	set_cmd_checked(DF_CMD_SORT_DATE_MODIFIED, s->sort_order == DF_SORT_BY_DATE_MODIFIED);
 
-	set_cmd_checked(DF_CMD_ENGLISH, dd_string_eq(dd_string_cstr(st->language), df_cs("en")));
+	set_cmd_checked(DF_CMD_ENGLISH, df_text_ieq(df_text_language(), df_cs("en")));
 	set_cmd_checked(DF_CMD_PLAYBACK_VOLUME200, st->media_volume == DF_MEDIA_VOLUME_BOOST);
 	set_cmd_checked(DF_CMD_PLAYBACK_VOLUME100, st->media_volume == df_media_volumes[0]);
 	set_cmd_checked(DF_CMD_PLAYBACK_VOLUME75, st->media_volume == df_media_volumes[1]);
@@ -3120,8 +3133,25 @@ bool df_commands_query_menu(uint32_t section, uint64_t item, ui_reply* reply)
 		return true;
 	}
 
-	case DF_DYN_MENU_OPEN:
-	case DF_DYN_MENU_LANGUAGE: return true;
+	case DF_DYN_MENU_LANGUAGE:
+	{
+		const dd_view_string codes = df_text_languages();
+		for (size_t i = 0; i < codes.len; ++i)
+		{
+			const ui_choice choice = {.text = df_language_name(codes.p[i]),
+			                          .command = DF_CMD_MENU_LANGUAGE,
+			                          .item = i + 1,
+			                          .flags = df_text_ieq(codes.p[i], df_text_language()) ? UI_CHOICE_CHECKED : 0u};
+			const dd_status st = ui_reply_choice(reply, &choice);
+			if (st != DD_OK)
+			{
+				df_log(df_cs("Language menu"), dd_status_name(st));
+				break;
+			}
+		}
+		return true;
+	}
+	case DF_DYN_MENU_OPEN: return true;
 
 	default: return false;
 	}
@@ -3141,6 +3171,16 @@ bool df_commands_query_why(df_command id, ui_reply* reply)
 bool df_commands_run_dynamic(uint32_t section, uint64_t item)
 {
 	df_view_state* s = df_view_state_instance();
+	if (section == DF_DYN_MENU_LANGUAGE)
+	{
+		const dd_view_string codes = df_text_languages();
+		if (item == 0 || item > codes.len)
+		{
+			return false;
+		}
+		df_frame_select_language(codes.p[item - 1]);
+		return true;
+	}
 	if (section == DF_DYN_MENU_PLAYBACK && item != 0)
 	{
 		if (item <= 16u)
@@ -3279,6 +3319,12 @@ static const ui_form_field favorite_form_fields[] = {
      .size = sizeof(((df_favorite_dialog_ctx*)0)->title)},
 };
 
+static void favorite_searches_changed(df_view_state* s)
+{
+	df_view_state_update_search_is_favorite_or_collection_root(s);
+	df_frame_invalidate_view(DF_VIEW_INVALID_SIDEBAR | DF_VIEW_INVALID_COMMAND_STATE | DF_VIEW_INVALID_OPTIONS_SAVE);
+}
+
 static void on_favorite_dialog(void* ctx, uint32_t button)
 {
 	(void)ctx;
@@ -3288,14 +3334,16 @@ static void on_favorite_dialog(void* ctx, uint32_t button)
 	}
 	df_view_state* s = df_view_state_instance();
 	df_favorite_search* fav = (df_favorite_search*)df_array_push(&df_setting()->favorite_searches);
-	if (fav != NULL)
+	if (fav == NULL)
 	{
-		fav->title = df_intern(dd_string_cstr(favorite_ctx.title));
-		fav->path = df_intern(dd_string_cstr(favorite_ctx.search_text));
-		fav->heading = false;
+		df_log(df_cs("Add favorite"), dd_status_name(DD_NO_MEMORY));
+		return;
 	}
-	df_frame_invalidate_view(DF_VIEW_INVALID_COMMAND_STATE);
-	df_view_state_update_search_is_favorite_or_collection_root(s);
+	const dd_string title = txt_str_trim(dd_string_cstr(favorite_ctx.title));
+	fav->path = df_intern(dd_string_cstr(favorite_ctx.search_text));
+	fav->title = title.len != 0 ? df_intern(title) : fav->path;
+	fav->heading = false;
+	favorite_searches_changed(s);
 }
 
 static void on_burn_dialog(void* ctx, uint32_t button)
@@ -3639,9 +3687,12 @@ static void edit_paste_invoke(df_view_state* s)
 
 static void toggle_details_invoke(df_view_state* s)
 {
-	cmd_toggle_details_state = !cmd_toggle_details_state;
-	const df_item_group_display new_display = cmd_toggle_details_state ? DF_ITEM_GROUP_DISPLAY_DETAIL
-	                                                                   : DF_ITEM_GROUP_DISPLAY_ICONS;
+	if (s->listing.groups.count == 0)
+	{
+		return;
+	}
+	const df_item_group_display new_display = all_groups_show_details(s) ? DF_ITEM_GROUP_DISPLAY_ICONS
+	                                                                     : DF_ITEM_GROUP_DISPLAY_DETAIL;
 	const df_group_by grouping = df_view_state_effective_group_order(s);
 	for (size_t i = 0; i < s->detail_choices.count; ++i)
 	{
@@ -3657,7 +3708,8 @@ static void toggle_details_invoke(df_view_state* s)
 		g->display = new_display;
 		df_settings_set_detail_display(df_setting(), g->key.type, new_display == DF_ITEM_GROUP_DISPLAY_DETAIL);
 	}
-	df_frame_invalidate_view(DF_VIEW_INVALID_COMMAND_STATE | DF_VIEW_INVALID_GROUP_LAYOUT_COMPLETE);
+	df_frame_invalidate_view(DF_VIEW_INVALID_COMMAND_STATE | DF_VIEW_INVALID_GROUP_LAYOUT_COMPLETE |
+	                         DF_VIEW_INVALID_OPTIONS_SAVE);
 }
 
 static void setting_toggle(bool* val)
@@ -3783,12 +3835,7 @@ bool df_commands_run(df_command id, uint64_t item)
 		return true;
 	case DF_CMD_EDIT_ITEM_SAVE_AS: df_edit_view_save_as(); return true;
 
-	case DF_CMD_ENGLISH:
-		df_text_copy(dd_slice_of((uint8_t*)st->language, sizeof st->language), df_cs("en"));
-		(void)df_text_set_language(df_cs("en"), NULL);
-		df_frame_invalidate_view(DF_VIEW_INVALID_APP_LAYOUT | DF_VIEW_INVALID_VIEW_LAYOUT |
-		                         DF_VIEW_INVALID_COMMAND_STATE);
-		return true;
+	case DF_CMD_ENGLISH: df_frame_select_language(df_cs("en")); return true;
 
 	case DF_CMD_EXIT:
 	{
@@ -3877,6 +3924,10 @@ bool df_commands_run(df_command id, uint64_t item)
 		return true;
 
 	case DF_CMD_FAVORITE:
+		if (df_search_is_empty(&s->search))
+		{
+			return false;
+		}
 		if (s->search_is_favorite)
 		{
 			for (size_t i = st->favorite_searches.count; i > 0; --i)
@@ -3887,8 +3938,7 @@ bool df_commands_run(df_command id, uint64_t item)
 					df_array_remove(&st->favorite_searches, i - 1u);
 				}
 			}
-			df_frame_invalidate_view(DF_VIEW_INVALID_COMMAND_STATE);
-			df_view_state_update_search_is_favorite_or_collection_root(s);
+			favorite_searches_changed(s);
 		}
 		else
 		{
@@ -4006,12 +4056,12 @@ bool df_commands_run(df_command id, uint64_t item)
 		return true;
 
 	case DF_CMD_MENU_ZOOM: return item == 0 || df_commands_run_dynamic(DF_DYN_MENU_ZOOM, item);
+	case DF_CMD_MENU_LANGUAGE: return item == 0 || df_commands_run_dynamic(DF_DYN_MENU_LANGUAGE, item);
 	case DF_CMD_MENU_RECENT_CHANGES: return item == 0 || df_commands_run_dynamic(DF_DYN_MENU_RECENT_CHANGES, item);
 	case DF_CMD_MENU_DISPLAY_OPTIONS:
 	case DF_CMD_MENU_ZOOM_NAVIGATOR:
 	case DF_CMD_MENU_GROUP:
 	case DF_CMD_MENU_GROUP_TOOLBAR:
-	case DF_CMD_MENU_LANGUAGE:
 	case DF_CMD_MENU_MAIN:
 	case DF_CMD_MENU_BAR_MORE:
 	case DF_CMD_MENU_NAVIGATE:
@@ -4025,12 +4075,17 @@ bool df_commands_run(df_command id, uint64_t item)
 	case DF_CMD_PLAYBACK_MENU: return true;
 	case DF_CMD_MENU_PLAYBACK: return item == 0 || df_commands_run_dynamic(DF_DYN_MENU_PLAYBACK, item);
 
-	case DF_CMD_OPTION_HIGHLIGHT_LARGE_ITEMS: setting_toggle(&st->highlight_large_items); return true;
+	case DF_CMD_OPTION_HIGHLIGHT_LARGE_ITEMS:
+		st->highlight_large_items = !st->highlight_large_items;
+		df_frame_invalidate_view(DF_VIEW_INVALID_GROUP_LAYOUT_COMPLETE | DF_VIEW_INVALID_COMMAND_STATE |
+		                         DF_VIEW_INVALID_OPTIONS_SAVE);
+		return true;
 	case DF_CMD_OPTION_SCALE_UP: setting_toggle(&st->scale_up); return true;
 	case DF_CMD_OPTION_SHOW_ROTATED: setting_toggle(&st->show_rotated); return true;
 	case DF_CMD_OPTION_TOGGLE_DETAILS: toggle_details_invoke(s); return true;
 	case DF_CMD_OPTION_TOGGLE_ITEM_SIZE:
 		df_settings_step_item_scale(st, 1, true);
+		df_view_items_sync_thumbnail_size();
 		df_frame_invalidate_view(DF_VIEW_INVALID_VIEW_LAYOUT);
 		return true;
 
@@ -4114,15 +4169,7 @@ bool df_commands_run(df_command id, uint64_t item)
 		return true;
 	}
 
-	case DF_CMD_REFRESH:
-	{
-		const df_view_ops* ops = df_frame_view_ops(s->view_mode);
-		if (ops != NULL && ops->reload != NULL)
-		{
-			ops->reload(s);
-		}
-		return true;
-	}
+	case DF_CMD_REFRESH: df_frame_reload(); return true;
 
 	case DF_CMD_REPEAT_TOGGLE:
 		if (st->repeat == DF_REPEAT_ALL) st->repeat = DF_REPEAT_ONE;

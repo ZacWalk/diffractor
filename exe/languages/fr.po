@@ -58,8 +58,8 @@ msgstr "Diffractor organise vos photos, vidéos et musiques là où elles se tro
 msgid "Diagnostics information was sent to Diffractor HQ."
 msgstr "Les informations de diagnostic ont été envoyées à Diffractor HQ."
 
-msgid "Releases - Diffractor"
-msgstr "Versions - Diffractor"
+msgid "Release notes"
+msgstr "Notes de version"
 
 msgid "Workflow Tags"
 msgstr "Étiquettes de flux de travail"
@@ -163,8 +163,8 @@ msgstr "&Mettre à jour"
 msgid "Donate"
 msgstr "Faire un don"
 
-msgid "Diffractor can be used for free. If you find it useful, please help the project by donating."
-msgstr "Diffractor peut être utilisé gratuitement. Si vous le trouvez utile, aidez le projet en faisant un don."
+msgid "Diffractor is free. Donations help fund development."
+msgstr "Diffractor est gratuit. Les dons contribuent à son développement."
 
 msgid "Donate online."
 msgstr "Faites un don en ligne."
@@ -397,8 +397,8 @@ msgstr "Surligner les gros objets en jaune"
 msgid "Import"
 msgstr "Importer"
 
-msgid "Keyboard reference"
-msgstr "Référence du clavier"
+msgid "Keyboard shortcuts"
+msgstr "Raccourcis clavier"
 
 msgid "Approved"
 msgstr "Approuvé"
@@ -1657,11 +1657,11 @@ msgstr "{} a des modifications"
 msgid "Separate each artist with a comma ',' or slash '/'"
 msgstr "Séparez chaque artiste par une virgule ',' ou une barre oblique '/'"
 
-msgid "Help or more information"
-msgstr "Aide ou plus d'informations"
+msgid "Help and support"
+msgstr "Aide et assistance"
 
-msgid "Send anonymous log information to Diffractor HQ."
-msgstr "Envoyez des informations de journal anonymes au siège social de Diffractor."
+msgid "Share diagnostic logs with Diffractor HQ."
+msgstr "Partager les journaux de diagnostic avec l’équipe de Diffractor."
 
 msgid "Tags can be removed by prefixing with a minus: -remove"
 msgstr "Les étiquettes peuvent être supprimées en les préfixant d'un moins : -remove"
@@ -3066,10 +3066,10 @@ msgid_plural "{count} items here"
 msgstr[0] "1 élément ici"
 msgstr[1] "{count} éléments ici"
 
-msgid "Reading your collection - 1 item so far. Folders open and play now; search, duplicates and the map fill in as it reads."
-msgid_plural "Reading your collection - {count} items so far. Folders open and play now; search, duplicates and the map fill in as it reads."
-msgstr[0] "Lecture de votre collection – 1 élément pour l'instant. Les dossiers s'ouvrent et se lisent déjà ; la recherche, les doublons et la carte se complètent au fil de la lecture."
-msgstr[1] "Lecture de votre collection – {count} éléments pour l'instant. Les dossiers s'ouvrent et se lisent déjà ; la recherche, les doublons et la carte se complètent au fil de la lecture."
+msgid "Reading your collection - 1 item so far. You can keep browsing."
+msgid_plural "Reading your collection - {count} items so far. You can keep browsing."
+msgstr[0] "Lecture de votre collection – 1 élément pour l'instant. Vous pouvez continuer à parcourir vos fichiers."
+msgstr[1] "Lecture de votre collection – {count} éléments pour l'instant. Vous pouvez continuer à parcourir vos fichiers."
 
 msgid "Set rating to 1 star"
 msgid_plural "Set rating to {count} stars"
@@ -4850,3 +4850,35 @@ msgstr "Impossible d'annuler en toute sécurité la copie du fichier associé. V
 
 msgid "File moved. Could not remove the original sidecar '{}'."
 msgstr "Fichier déplacé. Impossible de supprimer le fichier associé d'origine '{}'."
+
+msgid "Search all shortcuts by action or key"
+msgstr "Rechercher un raccourci par action ou par touche"
+
+msgid "Search results"
+msgstr "Résultats de recherche"
+
+msgid "No matching shortcuts"
+msgstr "Aucun raccourci correspondant"
+
+msgid "Copy all shortcuts"
+msgstr "Copier tous les raccourcis"
+
+msgid "About"
+msgstr "À propos"
+
+msgid "Version {}  ·  Build {}"
+msgstr "Version {}  ·  Build {}"
+
+msgid "Diagnostics"
+msgstr "Diagnostic"
+
+msgid "Send logs"
+msgstr "Envoyer les journaux"
+
+msgid "Support Diffractor"
+msgstr "Soutenir Diffractor"
+
+msgid "{count} shortcut"
+msgid_plural "{count} shortcuts"
+msgstr[0] "{count} raccourci"
+msgstr[1] "{count} raccourcis"

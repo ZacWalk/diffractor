@@ -49,6 +49,10 @@ enum
 	ID_BATCH_CONV_JXL_LOSSLESS = DF_BATCH_ID_CONV_JXL_LOSSLESS,
 	ID_BATCH_CONV_AVIF_QUALITY = DF_BATCH_ID_CONV_AVIF_QUALITY,
 	ID_BATCH_CONV_AVIF_LOSSLESS = DF_BATCH_ID_CONV_AVIF_LOSSLESS,
+	ID_BATCH_CONV_JPEG_QUALITY_NUMBER = 240,
+	ID_BATCH_CONV_WEBP_QUALITY_NUMBER,
+	ID_BATCH_CONV_JXL_QUALITY_NUMBER,
+	ID_BATCH_CONV_AVIF_QUALITY_NUMBER,
 	/* Metadata */
 	ID_BATCH_META_INFO = DF_BATCH_ID_META_INFO,
 	ID_BATCH_META_SET_TITLE,
@@ -138,15 +142,22 @@ typedef struct df_batch_view_block
 	ui_switch_state conv_format_switch;
 	ui_label_state conv_jpeg_label;
 	ui_slider_state conv_jpeg_quality;
+	ui_number_state conv_jpeg_quality_number;
 	ui_label_state conv_jpeg_hdr_label;
 	ui_label_state conv_png_hdr_label;
+	ui_label_state conv_webp_label;
 	ui_slider_state conv_webp_quality;
+	ui_number_state conv_webp_quality_number;
 	ui_check_state conv_webp_lossless;
 	ui_label_state conv_webp_hdr_label;
+	ui_label_state conv_jxl_label;
 	ui_slider_state conv_jxl_quality;
+	ui_number_state conv_jxl_quality_number;
 	ui_check_state conv_jxl_lossless;
 	ui_label_state conv_jxl_hdr_label;
+	ui_label_state conv_avif_label;
 	ui_slider_state conv_avif_quality;
+	ui_number_state conv_avif_quality_number;
 	ui_check_state conv_avif_lossless;
 	ui_label_state conv_avif_hdr_label;
 
@@ -155,6 +166,7 @@ typedef struct df_batch_view_block
 	ui_canvas_state meta_icon;
 	ui_label_state meta_title_label;
 	ui_box_state meta_cards[4];
+	ui_label_state meta_headings[4];
 	ui_label_state meta_help_label;
 	ui_label_state meta_info;
 	char meta_info_buf[DF_LINE_CAP];
@@ -163,16 +175,16 @@ typedef struct df_batch_view_block
 	ui_edit_state title_edit;
 	char title_buf[DF_LINE_CAP];
 	ui_check_state set_comment;
-	ui_text_area_state comment_edit;
+	ui_edit_state comment_edit;
 	char comment_buf[DF_MESSAGE_CAP];
 	ui_check_state set_synopsis;
-	ui_text_area_state synopsis_edit;
+	ui_edit_state synopsis_edit;
 	char synopsis_buf[DF_MESSAGE_CAP];
 	ui_check_state set_artist;
 	ui_edit_state artist_edit;
 	char artist_buf[DF_LINE_CAP];
 	ui_check_state set_caption;
-	ui_text_area_state caption_edit;
+	ui_edit_state caption_edit;
 	char caption_buf[DF_MESSAGE_CAP];
 	ui_check_state set_album;
 	ui_edit_state album_edit;
@@ -215,7 +227,7 @@ typedef struct df_batch_view_block
 	ui_number_state disk_x;
 	ui_number_state disk_y;
 	ui_check_state set_copy_notice;
-	ui_text_area_state copy_notice_edit;
+	ui_edit_state copy_notice_edit;
 	char copy_notice_buf[DF_LINE_CAP];
 	ui_check_state set_copy_creator;
 	ui_edit_state copy_creator_edit;
@@ -249,16 +261,17 @@ typedef struct df_batch_view_block
 	ui_table_state table;
 } df_batch_view_block;
 
-#define BATCH_META_CARD(i, n)                                                                                          \
+#define BATCH_META_CARD(i, title_id, n)                                                                                \
 	{.kind = UI_COLUMN,                                                                                                \
-	 .children = (n),                                                                                                  \
-	 .min_width = 240,                                                                                                 \
-	 .max_width = 240,                                                                                                 \
-	 .align = UI_ALIGN_START,                                                                                          \
-	 .gap = 4,                                                                                                         \
+	 .children = (n) + 1,                                                                                              \
+	 .gap = DF_GAP_CONTROL,                                                                                            \
 	 .pad = 8,                                                                                                         \
 	 .flags = UI_PANEL,                                                                                                \
-	 .state = (uint32_t)offsetof(df_batch_view_block, meta_cards[i])}
+	 .state = (uint32_t)offsetof(df_batch_view_block, meta_cards[i])},                                                 \
+	{                                                                                                                  \
+		.kind = UI_LABEL, .label = (title_id), .style = UI_TEXT_HEADING, .flags = UI_WRAP,                             \
+		.state = (uint32_t)offsetof(df_batch_view_block, meta_headings[i])                                             \
+	}
 
 static const ui_def batch_view_def[] = {
 	{.kind = UI_SPLIT,
@@ -281,11 +294,11 @@ static const ui_def batch_view_def[] = {
 	{.kind = UI_SWITCH, .children = 3, .id = ID_BATCH_MODE_SWITCH, .state = offsetof(df_batch_view_block, mode_switch)},
 
 	/* Child 0: Convert */
-	{.kind = UI_COLUMN, .children = 11, .pad = 8, .gap = 6},
+	{.kind = UI_COLUMN, .children = 11, .pad = 8, .gap = DF_GAP_CONTROL},
 	{.kind = UI_COLUMN,
      .children = 2,
      .pad = 8,
-     .gap = 4,
+     .gap = DF_GAP_CONTROL,
      .flags = UI_PANEL,
      .state = offsetof(df_batch_view_block, conv_header)},
 	{.kind = UI_ROW, .children = 2, .gap = 8},
@@ -340,6 +353,7 @@ static const ui_def batch_view_def[] = {
 	{.kind = UI_ROW, .children = 2, .gap = 6},
 	{.kind = UI_CHECK,
      .id = ID_BATCH_CONV_LIMIT_CHECK,
+     .grow = 1,
      .label = DF_T_LIMIT_OUTPUT_DIMENSIONS,
      .state = offsetof(df_batch_view_block, conv_limit_check)},
 	{.kind = UI_NUMBER,
@@ -365,11 +379,29 @@ static const ui_def batch_view_def[] = {
      .id = ID_BATCH_CONV_FORMAT_SWITCH,
      .state = offsetof(df_batch_view_block, conv_format_switch)},
 	/* Format 0: JPEG */
-	{.kind = UI_COLUMN, .children = 3, .gap = 4},
-	{.kind = UI_LABEL, .label = DF_T_OPTIONS_JPEG_QUALITY, .state = offsetof(df_batch_view_block, conv_jpeg_label)},
+	{.kind = UI_COLUMN, .children = 2, .gap = DF_GAP_COMPACT},
+	{.kind = UI_ROW, .children = 2, .gap = 6, .flags = UI_WRAP},
+	{.kind = UI_LABEL,
+     .width = 128,
+     .flags = UI_WRAP,
+     .label = DF_T_OPTIONS_JPEG_QUALITY,
+     .state = offsetof(df_batch_view_block, conv_jpeg_label)},
+	{.kind = UI_ROW, .children = 2, .gap = 6, .grow = 1},
 	{.kind = UI_SLIDER,
      .id = ID_BATCH_CONV_JPEG_QUALITY,
+     .width = 48,
+     .label = DF_T_OPTIONS_JPEG_QUALITY,
+     .grow = 1,
      .state = offsetof(df_batch_view_block, conv_jpeg_quality),
+     .min = 1.0,
+     .max = 100.0,
+     .step = 1.0},
+	{.kind = UI_NUMBER,
+     .id = ID_BATCH_CONV_JPEG_QUALITY_NUMBER,
+     .label = DF_T_OPTIONS_JPEG_QUALITY,
+     .width = 56,
+     .style = UI_NUMBER_PLAIN,
+     .state = offsetof(df_batch_view_block, conv_jpeg_quality_number),
      .min = 1.0,
      .max = 100.0,
      .step = 1.0},
@@ -378,16 +410,35 @@ static const ui_def batch_view_def[] = {
      .flags = UI_WRAP,
      .state = offsetof(df_batch_view_block, conv_jpeg_hdr_label)},
 	/* Format 1: PNG */
-	{.kind = UI_COLUMN, .children = 1, .gap = 4},
+	{.kind = UI_COLUMN, .children = 1, .gap = DF_GAP_COMPACT},
 	{.kind = UI_LABEL,
      .label = DF_T_CONVERT_GAIN_MAP_LEFT_OUT,
      .flags = UI_WRAP,
      .state = offsetof(df_batch_view_block, conv_png_hdr_label)},
 	/* Format 2: WebP */
-	{.kind = UI_COLUMN, .children = 3, .gap = 4},
+	{.kind = UI_COLUMN, .children = 3, .gap = DF_GAP_COMPACT},
+	{.kind = UI_ROW, .children = 2, .gap = 6, .flags = UI_WRAP},
+	{.kind = UI_LABEL,
+     .width = 128,
+     .flags = UI_WRAP,
+     .label = DF_T_OPTIONS_WEBP_QUALITY,
+     .state = (uint32_t)offsetof(df_batch_view_block, conv_webp_label)},
+	{.kind = UI_ROW, .children = 2, .gap = 6, .grow = 1},
 	{.kind = UI_SLIDER,
      .id = ID_BATCH_CONV_WEBP_QUALITY,
+     .width = 48,
+     .label = DF_T_OPTIONS_WEBP_QUALITY,
+     .grow = 1,
      .state = offsetof(df_batch_view_block, conv_webp_quality),
+     .min = 1.0,
+     .max = 100.0,
+     .step = 1.0},
+	{.kind = UI_NUMBER,
+     .id = ID_BATCH_CONV_WEBP_QUALITY_NUMBER,
+     .label = DF_T_OPTIONS_WEBP_QUALITY,
+     .width = 56,
+     .style = UI_NUMBER_PLAIN,
+     .state = offsetof(df_batch_view_block, conv_webp_quality_number),
      .min = 1.0,
      .max = 100.0,
      .step = 1.0},
@@ -400,10 +451,29 @@ static const ui_def batch_view_def[] = {
      .flags = UI_WRAP,
      .state = offsetof(df_batch_view_block, conv_webp_hdr_label)},
 	/* Format 3: JXL */
-	{.kind = UI_COLUMN, .children = 3, .gap = 4},
+	{.kind = UI_COLUMN, .children = 3, .gap = DF_GAP_COMPACT},
+	{.kind = UI_ROW, .children = 2, .gap = 6, .flags = UI_WRAP},
+	{.kind = UI_LABEL,
+     .width = 128,
+     .flags = UI_WRAP,
+     .label = DF_T_OPTIONS_JXL_QUALITY,
+     .state = (uint32_t)offsetof(df_batch_view_block, conv_jxl_label)},
+	{.kind = UI_ROW, .children = 2, .gap = 6, .grow = 1},
 	{.kind = UI_SLIDER,
      .id = ID_BATCH_CONV_JXL_QUALITY,
+     .width = 48,
+     .label = DF_T_OPTIONS_JXL_QUALITY,
+     .grow = 1,
      .state = offsetof(df_batch_view_block, conv_jxl_quality),
+     .min = 1.0,
+     .max = 100.0,
+     .step = 1.0},
+	{.kind = UI_NUMBER,
+     .id = ID_BATCH_CONV_JXL_QUALITY_NUMBER,
+     .label = DF_T_OPTIONS_JXL_QUALITY,
+     .width = 56,
+     .style = UI_NUMBER_PLAIN,
+     .state = offsetof(df_batch_view_block, conv_jxl_quality_number),
      .min = 1.0,
      .max = 100.0,
      .step = 1.0},
@@ -416,10 +486,29 @@ static const ui_def batch_view_def[] = {
      .flags = UI_WRAP,
      .state = offsetof(df_batch_view_block, conv_jxl_hdr_label)},
 	/* Format 4: AVIF */
-	{.kind = UI_COLUMN, .children = 3, .gap = 4},
+	{.kind = UI_COLUMN, .children = 3, .gap = DF_GAP_COMPACT},
+	{.kind = UI_ROW, .children = 2, .gap = 6, .flags = UI_WRAP},
+	{.kind = UI_LABEL,
+     .width = 128,
+     .flags = UI_WRAP,
+     .label = DF_T_OPTIONS_AVIF_QUALITY,
+     .state = (uint32_t)offsetof(df_batch_view_block, conv_avif_label)},
+	{.kind = UI_ROW, .children = 2, .gap = 6, .grow = 1},
 	{.kind = UI_SLIDER,
      .id = ID_BATCH_CONV_AVIF_QUALITY,
+     .width = 48,
+     .label = DF_T_OPTIONS_AVIF_QUALITY,
+     .grow = 1,
      .state = offsetof(df_batch_view_block, conv_avif_quality),
+     .min = 1.0,
+     .max = 100.0,
+     .step = 1.0},
+	{.kind = UI_NUMBER,
+     .id = ID_BATCH_CONV_AVIF_QUALITY_NUMBER,
+     .label = DF_T_OPTIONS_AVIF_QUALITY,
+     .width = 56,
+     .style = UI_NUMBER_PLAIN,
+     .state = offsetof(df_batch_view_block, conv_avif_quality_number),
      .min = 1.0,
      .max = 100.0,
      .step = 1.0},
@@ -433,11 +522,12 @@ static const ui_def batch_view_def[] = {
      .state = offsetof(df_batch_view_block, conv_avif_hdr_label)},
 
 	/* Child 1: Metadata */
-	{.kind = UI_COLUMN, .children = 4, .pad = 8, .gap = 8},
+	{.kind = UI_COLUMN, .children = 1, .pad = 12},
+	{.kind = UI_COLUMN, .children = 2, .gap = DF_GAP_GROUP, .max_width = 1400, .align = UI_ALIGN_CENTRE},
 	{.kind = UI_COLUMN,
-     .children = 2,
+     .children = 4,
      .pad = 8,
-     .gap = 4,
+     .gap = DF_GAP_CONTROL,
      .flags = UI_PANEL,
      .state = offsetof(df_batch_view_block, meta_summary)},
 	{.kind = UI_ROW, .children = 2, .gap = 8},
@@ -468,8 +558,9 @@ static const ui_def batch_view_def[] = {
      .label = DF_T_METADATA_SELECT_FIELD,
      .flags = UI_WRAP,
      .state = offsetof(df_batch_view_block, meta_select_label)},
-	{.kind = UI_ROW, .children = 4, .gap = 8, .flags = UI_WRAP},
-	BATCH_META_CARD(0, 10),
+	{.kind = UI_ROW, .children = 2, .gap = 12, .flags = UI_WRAP},
+	{.kind = UI_COLUMN, .children = 2, .gap = DF_GAP_GROUP, .min_width = 324, .grow = 2, .align = UI_ALIGN_START},
+	BATCH_META_CARD(0, DF_T_OPTIONS_SECTION_GENERAL, 10),
 	{.kind = UI_CHECK,
      .id = ID_BATCH_META_SET_TITLE,
      .label = DF_T_PROP_NAME_TITLE,
@@ -483,9 +574,10 @@ static const ui_def batch_view_def[] = {
      .id = ID_BATCH_META_SET_COMMENT,
      .label = DF_T_PROP_NAME_COMMENT,
      .state = offsetof(df_batch_view_block, set_comment)},
-	{.kind = UI_TEXT_AREA,
+	{.kind = UI_EDIT,
      .id = ID_BATCH_META_COMMENT,
-     .height = 64,
+     .style = UI_EDIT_MULTILINE,
+     .min_height = 96,
      .state = offsetof(df_batch_view_block, comment_edit),
      .buffer = offsetof(df_batch_view_block, comment_buf),
      .capacity = sizeof(((df_batch_view_block*)0)->comment_buf)},
@@ -493,9 +585,10 @@ static const ui_def batch_view_def[] = {
      .id = ID_BATCH_META_SET_SYNOPSIS,
      .label = DF_T_PROP_NAME_SYNOPSIS,
      .state = offsetof(df_batch_view_block, set_synopsis)},
-	{.kind = UI_TEXT_AREA,
+	{.kind = UI_EDIT,
      .id = ID_BATCH_META_SYNOPSIS,
-     .height = 64,
+     .style = UI_EDIT_MULTILINE,
+     .min_height = 112,
      .state = offsetof(df_batch_view_block, synopsis_edit),
      .buffer = offsetof(df_batch_view_block, synopsis_buf),
      .capacity = sizeof(((df_batch_view_block*)0)->synopsis_buf)},
@@ -512,13 +605,64 @@ static const ui_def batch_view_def[] = {
      .id = ID_BATCH_META_SET_CAPTION,
      .label = DF_T_PROP_NAME_DESCRIPTION,
      .state = offsetof(df_batch_view_block, set_caption)},
-	{.kind = UI_TEXT_AREA,
+	{.kind = UI_EDIT,
      .id = ID_BATCH_META_CAPTION,
-     .height = 64,
+     .style = UI_EDIT_MULTILINE,
+     .min_height = 160,
      .state = offsetof(df_batch_view_block, caption_edit),
      .buffer = offsetof(df_batch_view_block, caption_buf),
      .capacity = sizeof(((df_batch_view_block*)0)->caption_buf)},
-	BATCH_META_CARD(1, 13),
+	BATCH_META_CARD(1, DF_T_COPYRIGHT_TITLE, 10),
+	{.kind = UI_CHECK,
+     .id = ID_BATCH_META_SET_COPY_NOTICE,
+     .label = DF_T_COPYRIGHT_NOTICE,
+     .state = offsetof(df_batch_view_block, set_copy_notice)},
+	{.kind = UI_EDIT,
+     .id = ID_BATCH_META_COPY_NOTICE,
+     .style = UI_EDIT_MULTILINE,
+     .min_height = 96,
+     .state = offsetof(df_batch_view_block, copy_notice_edit),
+     .buffer = offsetof(df_batch_view_block, copy_notice_buf),
+     .capacity = sizeof(((df_batch_view_block*)0)->copy_notice_buf)},
+	{.kind = UI_CHECK,
+     .id = ID_BATCH_META_SET_COPY_CREATOR,
+     .label = DF_T_COPYRIGHT_CREATOR,
+     .state = offsetof(df_batch_view_block, set_copy_creator)},
+	{.kind = UI_EDIT,
+     .id = ID_BATCH_META_COPY_CREATOR,
+     .state = offsetof(df_batch_view_block, copy_creator_edit),
+     .buffer = offsetof(df_batch_view_block, copy_creator_buf),
+     .capacity = sizeof(((df_batch_view_block*)0)->copy_creator_buf)},
+	{.kind = UI_CHECK,
+     .id = ID_BATCH_META_SET_COPY_SOURCE,
+     .label = DF_T_COPYRIGHT_SOURCE,
+     .state = offsetof(df_batch_view_block, set_copy_source)},
+	{.kind = UI_EDIT,
+     .id = ID_BATCH_META_COPY_SOURCE,
+     .state = offsetof(df_batch_view_block, copy_source_edit),
+     .buffer = offsetof(df_batch_view_block, copy_source_buf),
+     .capacity = sizeof(((df_batch_view_block*)0)->copy_source_buf)},
+	{.kind = UI_CHECK,
+     .id = ID_BATCH_META_SET_COPY_CREDIT,
+     .label = DF_T_COPYRIGHT_CREDIT,
+     .state = offsetof(df_batch_view_block, set_copy_credit)},
+	{.kind = UI_EDIT,
+     .id = ID_BATCH_META_COPY_CREDIT,
+     .state = offsetof(df_batch_view_block, copy_credit_edit),
+     .buffer = offsetof(df_batch_view_block, copy_credit_buf),
+     .capacity = sizeof(((df_batch_view_block*)0)->copy_credit_buf)},
+	{.kind = UI_CHECK,
+     .id = ID_BATCH_META_SET_COPY_URL,
+     .label = DF_T_COPYRIGHT_URL,
+     .state = offsetof(df_batch_view_block, set_copy_url)},
+	{.kind = UI_EDIT,
+     .id = ID_BATCH_META_COPY_URL,
+     .state = offsetof(df_batch_view_block, copy_url_edit),
+     .buffer = offsetof(df_batch_view_block, copy_url_buf),
+     .capacity = sizeof(((df_batch_view_block*)0)->copy_url_buf)},
+
+	{.kind = UI_COLUMN, .children = 2, .gap = DF_GAP_GROUP, .min_width = 240, .grow = 1, .align = UI_ALIGN_START},
+	BATCH_META_CARD(2, DF_T_MEDIA_METADATA_TITLE, 19),
 	{.kind = UI_CHECK,
      .id = ID_BATCH_META_SET_ALBUM,
      .label = DF_T_PROP_NAME_ALBUM,
@@ -570,54 +714,6 @@ static const ui_def batch_view_def[] = {
      .min = 0.0,
      .max = 5.0,
      .step = 1.0},
-	{.kind = UI_CHECK,
-     .id = ID_BATCH_META_SET_YEAR,
-     .label = DF_T_PROP_NAME_YEAR,
-     .state = offsetof(df_batch_view_block, set_year)},
-	{.kind = UI_NUMBER,
-     .id = ID_BATCH_META_YEAR,
-     .width = 80,
-     .state = offsetof(df_batch_view_block, year_num),
-     .min = 0.0,
-     .max = 9999.0,
-     .step = 1.0},
-	BATCH_META_CARD(2, 15),
-	{.kind = UI_CHECK,
-     .id = ID_BATCH_META_SET_ORIGINAL,
-     .label = DF_T_PROP_NAME_ORIGINAL,
-     .state = offsetof(df_batch_view_block, set_original)},
-	{.kind = UI_EDIT,
-     .id = ID_BATCH_META_ORIGINAL,
-     .state = offsetof(df_batch_view_block, original_edit),
-     .buffer = offsetof(df_batch_view_block, original_buf),
-     .capacity = sizeof(((df_batch_view_block*)0)->original_buf)},
-	{.kind = UI_LABEL,
-     .id = ID_BATCH_META_ORIGINAL_CUR,
-     .state = offsetof(df_batch_view_block, original_cur),
-     .buffer = offsetof(df_batch_view_block, original_cur_buf),
-     .capacity = sizeof(((df_batch_view_block*)0)->original_cur_buf),
-     .flags = UI_WRAP},
-	{.kind = UI_CHECK,
-     .id = ID_BATCH_META_SET_CREATED,
-     .label = DF_T_PROP_NAME_CREATED,
-     .state = offsetof(df_batch_view_block, set_created)},
-	{.kind = UI_EDIT,
-     .id = ID_BATCH_META_CREATED,
-     .state = offsetof(df_batch_view_block, created_edit),
-     .buffer = offsetof(df_batch_view_block, created_buf),
-     .capacity = sizeof(((df_batch_view_block*)0)->created_buf)},
-	{.kind = UI_LABEL,
-     .id = ID_BATCH_META_CREATED_CUR,
-     .state = offsetof(df_batch_view_block, created_cur),
-     .buffer = offsetof(df_batch_view_block, created_cur_buf),
-     .capacity = sizeof(((df_batch_view_block*)0)->created_cur_buf),
-     .flags = UI_WRAP},
-	{.kind = UI_LABEL,
-     .id = ID_BATCH_META_MODIFIED_CUR,
-     .state = offsetof(df_batch_view_block, modified_cur),
-     .buffer = offsetof(df_batch_view_block, modified_cur_buf),
-     .capacity = sizeof(((df_batch_view_block*)0)->modified_cur_buf),
-     .flags = UI_WRAP},
 	{.kind = UI_CHECK,
      .id = ID_BATCH_META_SET_EPISODE,
      .label = DF_T_PROP_NAME_EPISODE,
@@ -686,60 +782,61 @@ static const ui_def batch_view_def[] = {
      .min = 0.0,
      .max = 9999.0,
      .step = 1.0},
-	BATCH_META_CARD(3, 10),
+	BATCH_META_CARD(3, DF_T_DATES_TITLE, 9),
 	{.kind = UI_CHECK,
-     .id = ID_BATCH_META_SET_COPY_NOTICE,
-     .label = DF_T_COPYRIGHT_NOTICE,
-     .state = offsetof(df_batch_view_block, set_copy_notice)},
-	{.kind = UI_TEXT_AREA,
-     .id = ID_BATCH_META_COPY_NOTICE,
-     .height = 56,
-     .state = offsetof(df_batch_view_block, copy_notice_edit),
-     .buffer = offsetof(df_batch_view_block, copy_notice_buf),
-     .capacity = sizeof(((df_batch_view_block*)0)->copy_notice_buf)},
+     .id = ID_BATCH_META_SET_YEAR,
+     .label = DF_T_PROP_NAME_YEAR,
+     .state = offsetof(df_batch_view_block, set_year)},
+	{.kind = UI_NUMBER,
+     .id = ID_BATCH_META_YEAR,
+     .width = 80,
+     .state = offsetof(df_batch_view_block, year_num),
+     .min = 0.0,
+     .max = 9999.0,
+     .step = 1.0},
 	{.kind = UI_CHECK,
-     .id = ID_BATCH_META_SET_COPY_CREATOR,
-     .label = DF_T_COPYRIGHT_CREATOR,
-     .state = offsetof(df_batch_view_block, set_copy_creator)},
+     .id = ID_BATCH_META_SET_ORIGINAL,
+     .label = DF_T_PROP_NAME_ORIGINAL,
+     .state = offsetof(df_batch_view_block, set_original)},
 	{.kind = UI_EDIT,
-     .id = ID_BATCH_META_COPY_CREATOR,
-     .state = offsetof(df_batch_view_block, copy_creator_edit),
-     .buffer = offsetof(df_batch_view_block, copy_creator_buf),
-     .capacity = sizeof(((df_batch_view_block*)0)->copy_creator_buf)},
+     .id = ID_BATCH_META_ORIGINAL,
+     .state = offsetof(df_batch_view_block, original_edit),
+     .buffer = offsetof(df_batch_view_block, original_buf),
+     .capacity = sizeof(((df_batch_view_block*)0)->original_buf)},
+	{.kind = UI_LABEL,
+     .id = ID_BATCH_META_ORIGINAL_CUR,
+     .state = offsetof(df_batch_view_block, original_cur),
+     .buffer = offsetof(df_batch_view_block, original_cur_buf),
+     .capacity = sizeof(((df_batch_view_block*)0)->original_cur_buf),
+     .flags = UI_WRAP},
 	{.kind = UI_CHECK,
-     .id = ID_BATCH_META_SET_COPY_SOURCE,
-     .label = DF_T_COPYRIGHT_SOURCE,
-     .state = offsetof(df_batch_view_block, set_copy_source)},
+     .id = ID_BATCH_META_SET_CREATED,
+     .label = DF_T_PROP_NAME_CREATED,
+     .state = offsetof(df_batch_view_block, set_created)},
 	{.kind = UI_EDIT,
-     .id = ID_BATCH_META_COPY_SOURCE,
-     .state = offsetof(df_batch_view_block, copy_source_edit),
-     .buffer = offsetof(df_batch_view_block, copy_source_buf),
-     .capacity = sizeof(((df_batch_view_block*)0)->copy_source_buf)},
-	{.kind = UI_CHECK,
-     .id = ID_BATCH_META_SET_COPY_CREDIT,
-     .label = DF_T_COPYRIGHT_CREDIT,
-     .state = offsetof(df_batch_view_block, set_copy_credit)},
-	{.kind = UI_EDIT,
-     .id = ID_BATCH_META_COPY_CREDIT,
-     .state = offsetof(df_batch_view_block, copy_credit_edit),
-     .buffer = offsetof(df_batch_view_block, copy_credit_buf),
-     .capacity = sizeof(((df_batch_view_block*)0)->copy_credit_buf)},
-	{.kind = UI_CHECK,
-     .id = ID_BATCH_META_SET_COPY_URL,
-     .label = DF_T_COPYRIGHT_URL,
-     .state = offsetof(df_batch_view_block, set_copy_url)},
-	{.kind = UI_EDIT,
-     .id = ID_BATCH_META_COPY_URL,
-     .state = offsetof(df_batch_view_block, copy_url_edit),
-     .buffer = offsetof(df_batch_view_block, copy_url_buf),
-     .capacity = sizeof(((df_batch_view_block*)0)->copy_url_buf)},
+     .id = ID_BATCH_META_CREATED,
+     .state = offsetof(df_batch_view_block, created_edit),
+     .buffer = offsetof(df_batch_view_block, created_buf),
+     .capacity = sizeof(((df_batch_view_block*)0)->created_buf)},
+	{.kind = UI_LABEL,
+     .id = ID_BATCH_META_CREATED_CUR,
+     .state = offsetof(df_batch_view_block, created_cur),
+     .buffer = offsetof(df_batch_view_block, created_cur_buf),
+     .capacity = sizeof(((df_batch_view_block*)0)->created_cur_buf),
+     .flags = UI_WRAP},
+	{.kind = UI_LABEL,
+     .id = ID_BATCH_META_MODIFIED_CUR,
+     .state = offsetof(df_batch_view_block, modified_cur),
+     .buffer = offsetof(df_batch_view_block, modified_cur_buf),
+     .capacity = sizeof(((df_batch_view_block*)0)->modified_cur_buf),
+     .flags = UI_WRAP},
 
 	/* Child 2: Adjust date */
-	{.kind = UI_COLUMN, .children = 9, .pad = 8, .gap = 6},
+	{.kind = UI_COLUMN, .children = 9, .pad = 8, .gap = DF_GAP_CONTROL},
 	{.kind = UI_COLUMN,
      .children = 2,
      .pad = 8,
-     .gap = 4,
+     .gap = DF_GAP_CONTROL,
      .flags = UI_PANEL,
      .state = offsetof(df_batch_view_block, date_header)},
 	{.kind = UI_ROW, .children = 2, .gap = 8},
@@ -779,7 +876,10 @@ static const ui_def batch_view_def[] = {
      .flags = UI_WRAP,
      .state = offsetof(df_batch_view_block, date_help3_label)},
 	{.kind = UI_SEPARATOR, .state = (uint32_t)offsetof(df_batch_view_block, date_sep[1])},
-	{.kind = UI_LABEL, .label = DF_T_STARTING_DATE_LABEL, .state = offsetof(df_batch_view_block, date_start_label)},
+	{.kind = UI_LABEL,
+     .label = DF_T_STARTING_DATE_LABEL,
+     .flags = UI_WRAP,
+     .state = offsetof(df_batch_view_block, date_start_label)},
 	{.kind = UI_EDIT,
      .id = ID_BATCH_DATE_START,
      .state = offsetof(df_batch_view_block, date_start_edit),
@@ -1485,12 +1585,22 @@ static void batch_sync_controls_from_state(const df_view_state* s)
 	ui_enable(&state.block.view, ID_BATCH_CONV_MAX_SIDE, cfg->convert.limit_dimension);
 	state.block.conv_collision_radio.value = (uint32_t)cfg->convert.collision + 10u;
 	state.block.conv_jpeg_quality.value = (double)cfg->convert.jpeg_quality;
+	state.block.conv_jpeg_quality_number.value = (double)cfg->convert.jpeg_quality;
 	state.block.conv_webp_quality.value = (double)cfg->convert.webp_quality;
+	state.block.conv_webp_quality_number.value = (double)cfg->convert.webp_quality;
 	state.block.conv_webp_lossless.value = cfg->convert.webp_lossless ? UI_CHECK_ON : UI_CHECK_OFF;
 	state.block.conv_jxl_quality.value = (double)cfg->convert.jxl_quality;
+	state.block.conv_jxl_quality_number.value = (double)cfg->convert.jxl_quality;
 	state.block.conv_jxl_lossless.value = cfg->convert.jxl_lossless ? UI_CHECK_ON : UI_CHECK_OFF;
 	state.block.conv_avif_quality.value = (double)cfg->convert.avif_quality;
+	state.block.conv_avif_quality_number.value = (double)cfg->convert.avif_quality;
 	state.block.conv_avif_lossless.value = cfg->convert.avif_lossless ? UI_CHECK_ON : UI_CHECK_OFF;
+	ui_enable(&state.block.view, ID_BATCH_CONV_WEBP_QUALITY, !cfg->convert.webp_lossless);
+	ui_enable(&state.block.view, ID_BATCH_CONV_WEBP_QUALITY_NUMBER, !cfg->convert.webp_lossless);
+	ui_enable(&state.block.view, ID_BATCH_CONV_JXL_QUALITY, !cfg->convert.jxl_lossless);
+	ui_enable(&state.block.view, ID_BATCH_CONV_JXL_QUALITY_NUMBER, !cfg->convert.jxl_lossless);
+	ui_enable(&state.block.view, ID_BATCH_CONV_AVIF_QUALITY, !cfg->convert.avif_lossless);
+	ui_enable(&state.block.view, ID_BATCH_CONV_AVIF_QUALITY_NUMBER, !cfg->convert.avif_lossless);
 
 	/* Metadata */
 	(void)df_format_plural_named(DF_P_EDIT_METADATA_FMT, df_item_set_first_name(items), (int64_t)items->items.count, 0,
@@ -1559,6 +1669,15 @@ static void batch_sync_controls_from_state(const df_view_state* s)
 	                             0, 0, dd_slice_of(state.block.date_info_buf, sizeof state.block.date_info_buf));
 	(void)format_sys_date_time(state.new_start,
 	                           dd_slice_of(state.block.date_start_buf, sizeof state.block.date_start_buf));
+}
+
+static void batch_sync_quality(uint32_t slider_id, uint32_t number_id, ui_slider_state* slider, ui_number_state* number,
+                               int32_t value)
+{
+	slider->value = (double)value;
+	number->value = (double)value;
+	ui_update(&state.block.view, slider_id);
+	ui_update(&state.block.view, number_id);
 }
 
 /* ---- Convert Planning & Describe ----------------------------------------------------------------------------- */
@@ -2926,18 +3045,24 @@ static uint32_t batch_view_fn(void* app, ui_view* view, const ui_event* e, ui_re
 		if (e->id == ID_BATCH_CONV_WEBP_LOSSLESS)
 		{
 			cfg->convert.webp_lossless = e->in.value != 0;
+			ui_enable(view, ID_BATCH_CONV_WEBP_QUALITY, !cfg->convert.webp_lossless);
+			ui_enable(view, ID_BATCH_CONV_WEBP_QUALITY_NUMBER, !cfg->convert.webp_lossless);
 			df_batch_refresh_encode_settings(s);
 			return UI_DONE;
 		}
 		if (e->id == ID_BATCH_CONV_JXL_LOSSLESS)
 		{
 			cfg->convert.jxl_lossless = e->in.value != 0;
+			ui_enable(view, ID_BATCH_CONV_JXL_QUALITY, !cfg->convert.jxl_lossless);
+			ui_enable(view, ID_BATCH_CONV_JXL_QUALITY_NUMBER, !cfg->convert.jxl_lossless);
 			df_batch_refresh_encode_settings(s);
 			return UI_DONE;
 		}
 		if (e->id == ID_BATCH_CONV_AVIF_LOSSLESS)
 		{
 			cfg->convert.avif_lossless = e->in.value != 0;
+			ui_enable(view, ID_BATCH_CONV_AVIF_QUALITY, !cfg->convert.avif_lossless);
+			ui_enable(view, ID_BATCH_CONV_AVIF_QUALITY_NUMBER, !cfg->convert.avif_lossless);
 			df_batch_refresh_encode_settings(s);
 			return UI_DONE;
 		}
@@ -2988,19 +3113,35 @@ static uint32_t batch_view_fn(void* app, ui_view* view, const ui_event* e, ui_re
 			df_batch_refresh_encode_settings(s);
 			return UI_DONE;
 		case ID_BATCH_CONV_JPEG_QUALITY:
+		case ID_BATCH_CONV_JPEG_QUALITY_NUMBER:
 			cfg->convert.jpeg_quality = (int32_t)e->in.number;
+			batch_sync_quality(ID_BATCH_CONV_JPEG_QUALITY, ID_BATCH_CONV_JPEG_QUALITY_NUMBER,
+			                   &state.block.conv_jpeg_quality, &state.block.conv_jpeg_quality_number,
+			                   cfg->convert.jpeg_quality);
 			df_batch_refresh_encode_settings(s);
 			return UI_DONE;
 		case ID_BATCH_CONV_WEBP_QUALITY:
+		case ID_BATCH_CONV_WEBP_QUALITY_NUMBER:
 			cfg->convert.webp_quality = (int32_t)e->in.number;
+			batch_sync_quality(ID_BATCH_CONV_WEBP_QUALITY, ID_BATCH_CONV_WEBP_QUALITY_NUMBER,
+			                   &state.block.conv_webp_quality, &state.block.conv_webp_quality_number,
+			                   cfg->convert.webp_quality);
 			df_batch_refresh_encode_settings(s);
 			return UI_DONE;
 		case ID_BATCH_CONV_JXL_QUALITY:
+		case ID_BATCH_CONV_JXL_QUALITY_NUMBER:
 			cfg->convert.jxl_quality = (int32_t)e->in.number;
+			batch_sync_quality(ID_BATCH_CONV_JXL_QUALITY, ID_BATCH_CONV_JXL_QUALITY_NUMBER,
+			                   &state.block.conv_jxl_quality, &state.block.conv_jxl_quality_number,
+			                   cfg->convert.jxl_quality);
 			df_batch_refresh_encode_settings(s);
 			return UI_DONE;
 		case ID_BATCH_CONV_AVIF_QUALITY:
+		case ID_BATCH_CONV_AVIF_QUALITY_NUMBER:
 			cfg->convert.avif_quality = (int32_t)e->in.number;
+			batch_sync_quality(ID_BATCH_CONV_AVIF_QUALITY, ID_BATCH_CONV_AVIF_QUALITY_NUMBER,
+			                   &state.block.conv_avif_quality, &state.block.conv_avif_quality_number,
+			                   cfg->convert.avif_quality);
 			df_batch_refresh_encode_settings(s);
 			return UI_DONE;
 		case ID_BATCH_META_TITLE:

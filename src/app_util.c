@@ -2495,37 +2495,45 @@ typedef struct device_staging_scratch
 	char names[8192];
 } device_staging_scratch;
 
+/* Where a device file is staged: its device folders kept beneath staging. Empty where the path will not fit, since
+   one cut short would name another folder, or another file's place. */
 static dd_string device_staging_path(dd_string staging, const df_portable_file* file, device_staging_scratch* work)
 {
-	char* const folder_buf = work->folder;
-	char* const path_buf = work->path;
 	const dd_slice_u8 folder_out = dd_slice_of(work->folder, sizeof work->folder);
 	const dd_slice_u8 path_out = dd_slice_of(work->path, sizeof work->path);
 	char name_buf[DF_NAME_CAP];
-	df_path_copy(folder_out, staging);
+	dd_string folder = df_text_copy(folder_out, staging);
+	bool fits = folder.len == staging.len;
 
-	const size_t part_count = txt_str_split_count(file->folder, false, txt_str_is_slash);
+	const size_t part_count = fits ? txt_str_split_count(file->folder, false, txt_str_is_slash) : 0;
 	if (part_count > 0)
 	{
 		dd_arena scratch;
 		dd_arena_init_growable(&scratch, df_alloc(), 1024);
 		dd_string* parts = (dd_string*)dd_arena_alloc(&scratch, part_count * sizeof(dd_string), _Alignof(dd_string));
 		size_t actual = 0;
-		if (parts != NULL && txt_str_split(file->folder, false, txt_str_is_slash, (dd_slice_string){parts, part_count},
-		                                   &actual) == DD_OK)
+		fits = parts != NULL && txt_str_split(file->folder, false, txt_str_is_slash,
+		                                      (dd_slice_string){parts, part_count}, &actual) == DD_OK;
+		for (size_t p = 0; fits && p < actual; p++)
 		{
-			for (size_t p = 0; p < actual; p++)
+			const dd_string clean = usable_name(parts[p], dd_slice_of(name_buf, sizeof name_buf));
+			const dd_string joined = path_combine(folder, clean, path_out);
+			fits = joined.len > 0;
+			if (fits)
 			{
-				const dd_string clean = usable_name(parts[p], dd_slice_of(name_buf, sizeof name_buf));
-				path_combine(dd_string_cstr(folder_buf), clean, path_out);
-				df_path_copy(folder_out, dd_string_cstr(path_buf));
+				folder = df_text_copy(folder_out, joined);
 			}
 		}
 		dd_arena_free(&scratch);
 	}
+	if (!fits)
+	{
+		return df_string_empty();
+	}
 
 	const dd_string clean_name = usable_name(file->name, dd_slice_of(name_buf, sizeof name_buf));
-	return df_intern(path_combine(dd_string_cstr(folder_buf), clean_name, path_out));
+	const dd_string path = path_combine(folder, clean_name, path_out);
+	return path.len > 0 ? df_intern(path) : df_string_empty();
 }
 
 df_device_staging df_stage_device_files(df_portable_file_view files, const df_item_import_set* previous_imported,
@@ -2551,6 +2559,16 @@ df_device_staging df_stage_device_files(df_portable_file_view files, const df_it
 	{
 		const df_portable_file* file = &files.p[i];
 		const dd_string path = device_staging_path(staging, file, work);
+		if (path.len == 0)
+		{
+			dd_string* slot = (dd_string*)df_array_push(&result.unreadable);
+			if (slot != NULL)
+			{
+				*slot = file->name;
+			}
+			df_log(df_cs("df_stage_device_files"), df_cs("A device file's staging path is too long"));
+			continue;
+		}
 
 		const df_item_import probe = {sys_path_file_name(path), (int64_t)file->modified, file->size, 0};
 		if (file->modified != 0 && previous_imported != NULL && df_item_import_set_contains(previous_imported, &probe))

@@ -25,14 +25,18 @@ extern "C"
 {
 #endif
 
-/* The content comes first in the keyboard order. The dock places the labelled Close above it. */
+/* The content comes first in the keyboard order; the caption row supplies the title and window Close. */
 #define DF_DIALOG_CONTENT(rows, spacing) {.kind = UI_COLUMN, .children = (rows), .dock = UI_FILL, .gap = (spacing)}
 #define DF_DIALOG_CLOSE(block, member, button_id, button_flags)                                                        \
-	{.kind = UI_ROW, .children = 1, .dock = UI_TOP},                                                                   \
-	{                                                                                                                  \
-		.kind = UI_BUTTON, .id = (button_id), .icon = DF_ICON_CLOSE, .label = DF_T_BUTTON_CLOSE, .min_width = 88,      \
-		.state = offsetof(block, member), .flags = (button_flags)                                                      \
-	}
+	{.kind = UI_BUTTON,                                                                                                \
+	 .id = (button_id),                                                                                                \
+	 .icon = DF_ICON_CLOSE,                                                                                            \
+	 .label = DF_T_BUTTON_CLOSE,                                                                                       \
+	 .width = 32,                                                                                                      \
+	 .height = 32,                                                                                                     \
+	 .style = UI_BUTTON_ICON,                                                                                          \
+	 .state = offsetof(block, member),                                                                                 \
+	 .flags = (button_flags) | UI_BUTTON_ICON_ONLY}
 
 /* ---- Generic dialog contract (ui-architecture.md section 4) --------------------------------------------------- */
 

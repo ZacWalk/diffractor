@@ -1435,6 +1435,28 @@ static void should_list_hidden_faces_and_not_faces_apart_and_mark_not_faces_with
 	}
 	df_expect_bool_eq(t, true, hidden_row != NULL && dd_string_eq(dd_string_cstr(hidden_row->detail), both),
 	                  "Hidden counts its faces, and what is not a face apart", __FILE__, __LINE__);
+	// The two Hidden portraits must resolve to different crops in the bound People list.
+	ui_view* view = df_view_faces_ops.view();
+	const ui_list_state* people = NULL;
+	for (uint32_t i = 0; i < view->count; ++i)
+	{
+		if (view->def[i].kind == UI_LIST)
+		{
+			people = ui_state(view, view->def[i].id);
+			break;
+		}
+	}
+	if (DD_EXPECT(t, people != NULL && people->items.binding.records == rows && hidden_row != NULL &&
+	                     hidden_row->preview_count == 2))
+	{
+		DD_EXPECT(t, !dd_string_eq(hidden_row->preview_keys[0], hidden_row->preview_keys[1]));
+		for (uint32_t i = 0; i < hidden_row->preview_count; ++i)
+		{
+			char key[512];
+			DD_EXPECT(t, dd_string_eq(hidden_row->preview_keys[i],
+			                          df_faces_crop_key(&hidden_row->previews[i], dd_slice_of(key, sizeof key))));
+		}
+	}
 
 	faces_view_fixture_select_row(&v, DF_FACE_ROW_HIDDEN_FACES);
 	size_t hcount = 0;

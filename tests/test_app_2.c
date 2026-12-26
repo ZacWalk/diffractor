@@ -2654,17 +2654,17 @@ static void should_run_a_rename_onto_vacated_names(dd_test* t)
 	dd_arena_init_growable(&scratch, t->alloc, 4096);
 	const dd_block* dir_blk = NULL;
 	dd_pack dir_pack = {{NULL, 0}, t->alloc, 0, 0, false};
-	if (DD_EXPECT_OK(t, sys_dir_list(root, &scratch, &dir_pack, &dir_blk, NULL)))
+	if (DD_EXPECT_OK(t, sys_listing_list(root, true, &scratch, &dir_pack, &dir_blk, NULL)))
 	{
 		size_t dir_count = 0;
-		const sys_dir_record* entries = sys_dir_list_entries(dir_blk, &dir_count);
+		const sys_entry* entries = sys_listing_entries(dir_blk, &dir_count);
 		size_t file_count = 0;
 		for (size_t i = 0; i < dir_count; ++i)
 		{
-			if (entries[i].kind != SYS_KIND_DIRECTORY)
+			if ((entries[i].flags & SYS_STATE_DIRECTORY) == 0)
 			{
 				file_count += 1;
-				df_expect_bool_eq(t, false, str_contains(dd_block_string(dir_blk, entries[i].name), df_cs(" (")),
+				df_expect_bool_eq(t, false, str_contains(sys_listing_name(dir_blk, &entries[i]), df_cs(" (")),
 				                  "reviewed name, not a generated variant", __FILE__, __LINE__);
 			}
 		}
@@ -4329,19 +4329,19 @@ static void should_run_a_case_only_rename(dd_test* t)
 	dd_arena_init_growable(&scratch, t->alloc, 4096);
 	const dd_block* dir_blk = NULL;
 	dd_pack dir_pack = {{NULL, 0}, t->alloc, 0, 0, false};
-	if (DD_EXPECT_OK(t, sys_dir_list(root, &scratch, &dir_pack, &dir_blk, NULL)))
+	if (DD_EXPECT_OK(t, sys_listing_list(root, true, &scratch, &dir_pack, &dir_blk, NULL)))
 	{
 		size_t dir_count = 0;
-		const sys_dir_record* entries = sys_dir_list_entries(dir_blk, &dir_count);
+		const sys_entry* entries = sys_listing_entries(dir_blk, &dir_count);
 		size_t file_count = 0;
 		dd_string first_name = df_string_empty();
 		for (size_t i = 0; i < dir_count; ++i)
 		{
-			if (entries[i].kind != SYS_KIND_DIRECTORY)
+			if ((entries[i].flags & SYS_STATE_DIRECTORY) == 0)
 			{
 				if (file_count == 0)
 				{
-					first_name = dd_block_string(dir_blk, entries[i].name);
+					first_name = sys_listing_name(dir_blk, &entries[i]);
 				}
 				file_count += 1;
 			}

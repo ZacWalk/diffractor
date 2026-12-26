@@ -184,8 +184,8 @@ typedef struct df_media_view_block
 	ui_box_state pic_dock;
 	ui_switch_state pic_switch;
 	ui_viewer_state pic_viewer;
-	ui_video_state pic_video;
-	ui_framebuffer_state pic_c64_frame;
+	ui_picture_state pic_video;
+	ui_picture_state pic_c64_frame;
 	ui_canvas_state pic_c64;
 
 	ui_box_state pic_overlay_row;
@@ -206,9 +206,8 @@ typedef struct df_media_view_block
 	ui_button_state pic_play_pause;
 	ui_button_state pic_options;
 	ui_label_state pic_time;
-	char pic_time_buf[32];
 	ui_label_state pic_duration;
-	char pic_duration_buf[32];
+	df_media_clocks clocks;
 	ui_slider_state pic_scrubber;
 	ui_progress_state pic_slideshow_progress;
 
@@ -285,7 +284,7 @@ typedef struct df_presentation_view_block
 	ui_view view;
 	ui_switch_state pres_switch;
 	ui_viewer_state pres_viewer;
-	ui_video_state pres_video;
+	ui_picture_state pres_video;
 	ui_canvas_state pres_monitor;
 	ui_label_state pres_caption;
 	char pres_caption_buf[DF_LINE_CAP];
@@ -360,8 +359,8 @@ static const ui_def media_def[] =
       .motion = UI_MOTION_FADE,
       .style = UI_TEXT_SMALL,
       .state = offsetof(df_media_view_block, pic_time),
-      .buffer = offsetof(df_media_view_block, pic_time_buf),
-      .capacity = sizeof(((df_media_view_block*)0)->pic_time_buf)},
+      .buffer = offsetof(df_media_view_block, clocks.elapsed),
+      .capacity = sizeof(((df_media_view_block*)0)->clocks.elapsed)},
      {.kind = UI_SLIDER,
       .id = ID_PIC_SCRUBBER,
       .motion = UI_MOTION_FADE,
@@ -377,8 +376,8 @@ static const ui_def media_def[] =
       .motion = UI_MOTION_FADE,
       .style = UI_TEXT_SMALL,
       .state = offsetof(df_media_view_block, pic_duration),
-      .buffer = offsetof(df_media_view_block, pic_duration_buf),
-      .capacity = sizeof(((df_media_view_block*)0)->pic_duration_buf)},
+      .buffer = offsetof(df_media_view_block, clocks.duration),
+      .capacity = sizeof(((df_media_view_block*)0)->clocks.duration)},
      {.kind = UI_BUTTON,
       .id = ID_PIC_OPTIONS,
       .motion = UI_MOTION_FADE,
@@ -483,7 +482,10 @@ static const ui_def media_def[] =
       .style = UI_VIEWER_CLICK_ZOOM | UI_VIEWER_WHEEL_PASS,
       .flags = UI_FOCUSABLE,
       .state = offsetof(df_media_view_block, pic_viewer)},
-     {.kind = UI_VIDEO, .id = ID_PIC_VIDEO, .state = offsetof(df_media_view_block, pic_video)},
+     {.kind = UI_PICTURE,
+      .id = ID_PIC_VIDEO,
+      .style = UI_PICTURE_VIDEO,
+      .state = offsetof(df_media_view_block, pic_video)},
      {.kind = UI_DOCK, .children = 2, .gap = 4},
      {.kind = UI_CANVAS,
       .id = ID_PIC_C64,
@@ -491,7 +493,7 @@ static const ui_def media_def[] =
       .height = 36,
       .flags = UI_FOCUSABLE,
       .state = offsetof(df_media_view_block, pic_c64)},
-     {.kind = UI_FRAMEBUFFER,
+     {.kind = UI_PICTURE,
       .id = ID_PIC_C64_FRAME,
       .dock = UI_FILL,
       .state = offsetof(df_media_view_block, pic_c64_frame)},
@@ -515,7 +517,7 @@ static const ui_def media_def[] =
      {.kind = UI_LABEL,
       .id = ID_OVERLAY_DESC,
       .dock = UI_FILL,
-      .style = UI_TEXT_HEADING,
+      .style = UI_TEXT_BODY,
       .max_height = 180,
       .flags = UI_HIDDEN | UI_WRAP | UI_SELECTABLE,
       .motion = UI_MOTION_FADE,
@@ -533,7 +535,7 @@ static const ui_def media_def[] =
       .motion = UI_MOTION_FADE,
       .duration = DF_MEDIA_OVERLAY_FADE_MS,
       .state = offsetof(df_media_view_block, overlay_centre_bg)},
-     {.kind = UI_COLUMN, .children = 3, .dock = UI_FILL, .pad = 12, .gap = 4},
+     {.kind = UI_COLUMN, .children = 3, .dock = UI_FILL, .pad = 12, .gap = DF_GAP_COMPACT},
      {.kind = UI_ROW, .children = 5, .gap = 4},
      {.kind = UI_BUTTON,
       .id = ID_OVERLAY_PLAY_PAUSE,
@@ -551,8 +553,8 @@ static const ui_def media_def[] =
       .motion = UI_MOTION_FADE,
       .duration = DF_MEDIA_OVERLAY_FADE_MS,
       .state = offsetof(df_media_view_block, overlay_time),
-      .buffer = offsetof(df_media_view_block, pic_time_buf),
-      .capacity = sizeof(((df_media_view_block*)0)->pic_time_buf)},
+      .buffer = offsetof(df_media_view_block, clocks.elapsed),
+      .capacity = sizeof(((df_media_view_block*)0)->clocks.elapsed)},
      {.kind = UI_SLIDER,
       .id = ID_OVERLAY_SCRUBBER,
       .style = UI_SLIDER_TIMELINE,
@@ -570,8 +572,8 @@ static const ui_def media_def[] =
       .motion = UI_MOTION_FADE,
       .duration = DF_MEDIA_OVERLAY_FADE_MS,
       .state = offsetof(df_media_view_block, overlay_duration),
-      .buffer = offsetof(df_media_view_block, pic_duration_buf),
-      .capacity = sizeof(((df_media_view_block*)0)->pic_duration_buf)},
+      .buffer = offsetof(df_media_view_block, clocks.duration),
+      .capacity = sizeof(((df_media_view_block*)0)->clocks.duration)},
      {.kind = UI_BUTTON,
       .id = ID_OVERLAY_OPTIONS,
       .width = 28,
@@ -693,7 +695,7 @@ static const ui_def media_def[] =
       .id = ID_STACK_COL,
       .width = DF_MEDIA_STACK_MAX_WIDTH,
       .max_width = DF_MEDIA_STACK_MAX_WIDTH,
-      .gap = 8,
+      .gap = DF_GAP_CONTROL,
       .state = offsetof(df_media_view_block, stack_col)},
      {.kind = UI_CANVAS,
       .id = ID_STACK_MONITOR,
@@ -731,40 +733,44 @@ enum
 	PRES_CLOSE_DIP = 36
 };
 
-static const ui_def presentation_def[] =
-	{{.kind = UI_DOCK, .children = 3, .flags = UI_POINTER},
-     {.kind = UI_LABEL,
-      .id = ID_PRES_CAPTION,
-      .dock = UI_BOTTOM,
-      .pad = 8,
-      .style = UI_TEXT_HEADING,
-      .motion = UI_MOTION_FADE,
-      .flags = UI_HIDDEN,
-      .state = offsetof(df_presentation_view_block, pres_caption),
-      .buffer = offsetof(df_presentation_view_block, pres_caption_buf),
-      .capacity = sizeof(((df_presentation_view_block*)0)->pres_caption_buf)},
-     {.kind = UI_SWITCH,
-      .children = 3,
-      .id = ID_PRES_SWITCH,
-      .dock = UI_FILL,
-      .state = offsetof(df_presentation_view_block, pres_switch)},
-     {.kind = UI_VIEWER,
-      .id = ID_PRES_VIEWER,
-      .style = UI_VIEWER_CLICK_ZOOM | UI_VIEWER_WHEEL_ZOOM,
-      .state = offsetof(df_presentation_view_block, pres_viewer)},
-     {.kind = UI_VIDEO, .id = ID_PRES_VIDEO, .state = offsetof(df_presentation_view_block, pres_video)},
-     {.kind = UI_CANVAS, .id = ID_PRES_MONITOR, .state = offsetof(df_presentation_view_block, pres_monitor)},
-     {.kind = UI_ROW, .children = 1, .dock = UI_OVER, .align = UI_JUSTIFY_END},
-     {.kind = UI_BUTTON,
-      .id = ID_PRES_CLOSE,
-      .width = PRES_CLOSE_DIP,
-      .height = PRES_CLOSE_DIP,
-      .align = UI_ALIGN_START,
-      .style = UI_BUTTON_ICON,
-      .icon = DF_ICON_CLOSE,
-      .motion = UI_MOTION_FADE,
-      .flags = UI_HIDDEN,
-      .state = offsetof(df_presentation_view_block, pres_close)}};
+static const ui_def presentation_def[] = {{.kind = UI_DOCK, .children = 3, .flags = UI_POINTER},
+                                          {.kind = UI_LABEL,
+                                           .id = ID_PRES_CAPTION,
+                                           .dock = UI_BOTTOM,
+                                           .pad = 8,
+                                           .style = UI_TEXT_HEADING,
+                                           .motion = UI_MOTION_FADE,
+                                           .flags = UI_HIDDEN,
+                                           .state = offsetof(df_presentation_view_block, pres_caption),
+                                           .buffer = offsetof(df_presentation_view_block, pres_caption_buf),
+                                           .capacity = sizeof(((df_presentation_view_block*)0)->pres_caption_buf)},
+                                          {.kind = UI_SWITCH,
+                                           .children = 3,
+                                           .id = ID_PRES_SWITCH,
+                                           .dock = UI_FILL,
+                                           .state = offsetof(df_presentation_view_block, pres_switch)},
+                                          {.kind = UI_VIEWER,
+                                           .id = ID_PRES_VIEWER,
+                                           .style = UI_VIEWER_CLICK_ZOOM | UI_VIEWER_WHEEL_ZOOM,
+                                           .state = offsetof(df_presentation_view_block, pres_viewer)},
+                                          {.kind = UI_PICTURE,
+                                           .id = ID_PRES_VIDEO,
+                                           .style = UI_PICTURE_VIDEO,
+                                           .state = offsetof(df_presentation_view_block, pres_video)},
+                                          {.kind = UI_CANVAS,
+                                           .id = ID_PRES_MONITOR,
+                                           .state = offsetof(df_presentation_view_block, pres_monitor)},
+                                          {.kind = UI_ROW, .children = 1, .dock = UI_OVER, .align = UI_JUSTIFY_END},
+                                          {.kind = UI_BUTTON,
+                                           .id = ID_PRES_CLOSE,
+                                           .width = PRES_CLOSE_DIP,
+                                           .height = PRES_CLOSE_DIP,
+                                           .align = UI_ALIGN_START,
+                                           .style = UI_BUTTON_ICON,
+                                           .icon = DF_ICON_CLOSE,
+                                           .motion = UI_MOTION_FADE,
+                                           .flags = UI_HIDDEN,
+                                           .state = offsetof(df_presentation_view_block, pres_close)}};
 
 /* The views' rows are their own from the start: their controls take updates before any window shows them. */
 static df_media_view_state media_state = {
@@ -812,9 +818,9 @@ static inline bool df_display_is_pending(const df_display_state* d)
 	return d != NULL && d->selected_texture1 != NULL && d->selected_texture1->loading_packed;
 }
 
-static void sync_video_frame(ui_view* view, uint32_t id, ui_video_state* video, const df_display_state* d)
+static void sync_video_frame(ui_view* view, uint32_t id, ui_picture_state* video, const df_display_state* d)
 {
-	video->frame = df_display_primary_texture(d);
+	video->texture = df_display_primary_texture(d);
 	video->overlay = true;
 	video->size = df_display_primary_size(d);
 	video->pending = df_display_is_pending(d) ? 1u : 0u;
@@ -831,11 +837,6 @@ void df_view_media_video_frame_changed(const df_display_state* d, bool fullscree
 	{
 		sync_video_frame(&pres_state.block.view, ID_PRES_VIDEO, &pres_state.block.pres_video, d);
 	}
-}
-
-static inline double df_display_playback_pos(const df_display_state* d)
-{
-	return df_display_state_playback_position(d, df_av_now()) - df_display_state_media_start(d);
 }
 
 static inline double df_display_playback_duration(const df_display_state* d)
@@ -1218,18 +1219,41 @@ static void plan_overlay_thumbnails(df_view_state* s, uint32_t first, uint32_t c
 	df_index_state_load_visible_thumbnails(s->item_index, &media_state, keys);
 }
 
+static void update_fullscreen_values(const df_view_state* s, bool floating)
+{
+	df_media_view_block* b = &media_state.block;
+	ui_button_state* play = floating ? &b->overlay_play_pause : &b->pic_play_pause;
+	const bool playing = df_display_state_is_playing(s->display);
+	const uint32_t icon = playing ? DF_ICON_PAUSE : DF_ICON_PLAY;
+	if (play->icon != icon || (play->checked != 0) != playing)
+	{
+		play->checked = playing ? 1u : 0u;
+		play->icon = icon;
+		ui_update(&b->view, floating ? ID_OVERLAY_PLAY_PAUSE : ID_PIC_PLAY_PAUSE);
+	}
+	df_media_update_timeline(s, &b->view, &b->clocks, floating ? ID_OVERLAY_TIME : ID_PIC_TIME,
+	                         floating ? ID_OVERLAY_DURATION : ID_PIC_DURATION,
+	                         floating ? ID_OVERLAY_SCRUBBER : ID_PIC_SCRUBBER);
+	if (df_display_state_is_slideshow(s->display))
+	{
+		const double value = (double)df_display_slideshow_pos(s->display);
+		if (b->pic_slideshow_progress.value != value)
+		{
+			b->pic_slideshow_progress.value = value;
+			ui_changed(&b->view, ID_PIC_SLIDESHOW_PROGRESS, 0);
+		}
+	}
+}
+
 static void sync_fullscreen_transport(df_view_state* s, bool compare_video, bool allowed)
 {
 	df_media_view_block* b = &media_state.block;
 	df_display_state* d = s->display;
-	const df_selection_status_result st = df_view_state_selection_status(s);
-	const bool show = d != NULL && (compare_video || (allowed && st.can_play_media));
+	const bool show = d != NULL && (compare_video || (allowed && df_display_state_can_play_media(d)));
 	const bool audio = audio_monitor_active();
 	const bool seekable = show && (compare_video || df_display_state_can_seek_steps(d));
 	const bool floating = overlay_transport();
 	const uint32_t scrubber_id = floating ? ID_OVERLAY_SCRUBBER : ID_PIC_SCRUBBER;
-	ui_slider_state* slider = floating ? &b->overlay_scrubber : &b->pic_scrubber;
-	ui_button_state* play = floating ? &b->overlay_play_pause : &b->pic_play_pause;
 	media_state.overlay_can_play = media_state.overlay_active && show;
 	if (!seekable || !fullscreen_scrub_target_is_current(s) || media_state.scrubber_id != scrubber_id)
 	{
@@ -1244,50 +1268,8 @@ static void sync_fullscreen_transport(df_view_state* s, bool compare_video, bool
 	}
 	if (show)
 	{
-		play->checked = st.is_playing ? 1u : 0u;
-		play->icon = st.is_playing ? DF_ICON_PAUSE : DF_ICON_PLAY;
-		const double pos = df_display_playback_pos(d);
-		const double dur = df_display_playback_duration(d);
-		double tracks[2] = {0};
-		if (compare_video)
-		{
-			df_display_state_compare_video_durations(d, s, tracks);
-		}
-		const double length = compare_video ? fmax(tracks[0], tracks[1]) : dur;
-		const double elapsed = compare_video ? length * d->compare_video_pos / 1000.0 : pos;
-		(void)df_format_duration((int32_t)elapsed, dd_slice_of(b->pic_time_buf, sizeof b->pic_time_buf));
-		(void)df_format_duration((int32_t)length, dd_slice_of(b->pic_duration_buf, sizeof b->pic_duration_buf));
-		slider->wheel_step = length > 0.0 ? 1000.0 * df_setting()->seek_step / length : 0.0;
-		for (size_t i = 0; i < 2; ++i)
-		{
-			slider->track_fraction[i] = length > 0.0 ? (float)(tracks[i] / length) : 0.0f;
-		}
-		if (slider->dragging == 0)
-		{
-			slider->value = compare_video ? (double)d->compare_video_pos
-			                : dur > 0.0   ? df_clamp_f64((pos / dur) * 1000.0, 0.0, 1000.0)
-			                              : 0.0;
-		}
-		if (((slider->control.flags & UI_DISABLED) == 0) != seekable)
-		{
-			ui_enable(&b->view, scrubber_id, seekable);
-		}
-		ui_show(&media_state.block.view, ID_PIC_SLIDESHOW_PROGRESS, st.is_slideshow);
-		if (st.is_slideshow)
-		{
-			media_state.block.pic_slideshow_progress.value = (double)df_display_slideshow_pos(d);
-		}
-		if (!floating)
-		{
-			ui_update(&media_state.block.view, ID_PIC_TRANSPORT);
-		}
-		else
-		{
-			ui_update(&b->view, ID_OVERLAY_TIME);
-			ui_update(&b->view, ID_OVERLAY_DURATION);
-			ui_update(&b->view, ID_OVERLAY_PLAY_PAUSE);
-			ui_update(&b->view, ID_OVERLAY_SCRUBBER);
-		}
+		ui_show(&b->view, ID_PIC_SLIDESHOW_PROGRESS, df_display_state_is_slideshow(d));
+		update_fullscreen_values(s, floating);
 	}
 	const float width = b->view.bounds.width;
 	const bool lanes = audio && width >= 600.0f;
@@ -1306,6 +1288,26 @@ static void sync_fullscreen_transport(df_view_state* s, bool compare_video, bool
 	set_overlay_leaf(ID_PIC_PLAY_PAUSE, !compare_video && (!audio || show));
 	set_overlay_leaf(ID_PIC_OPTIONS, !compare_video && (!audio || show));
 	ui_show(&b->view, ID_PIC_TRANSPORT, (audio || show) && !floating);
+}
+
+void df_view_media_update_playback(df_view_state* s)
+{
+	if (s->display == NULL)
+	{
+		return;
+	}
+	const bool floating = overlay_transport();
+	const uint32_t scrubber_id = floating ? ID_OVERLAY_SCRUBBER : ID_PIC_SCRUBBER;
+	if (fullscreen_scrub_target_is_current(s) && media_state.scrubber_id == scrubber_id &&
+	    df_display_state_can_seek_steps(s->display))
+	{
+		update_fullscreen_values(s, floating);
+	}
+	else
+	{
+		const bool allowed = !df_display_is_zoom_mode(s->display) && !df_display_is_comparison(s->display);
+		sync_fullscreen_transport(s, s->display->is_compare_video, allowed);
+	}
 }
 
 static void fit_stack_monitor(void)
@@ -1682,7 +1684,7 @@ static void sync_monitor(df_media_monitor_state* m, df_media_presentation_kind k
 	{
 	case DF_MEDIA_PRES_SID: df_sid_monitor_init(&m->control.sid, d, interactive, false); break;
 	case DF_MEDIA_PRES_TRACKER: df_tracker_monitor_init(&m->control.tracker, d, interactive); break;
-	case DF_MEDIA_PRES_AUDIO: df_music_visualizer_init(&m->control.audio, d, interactive, false); break;
+	case DF_MEDIA_PRES_AUDIO: df_music_visualizer_init(&m->control.audio, d, m == &media_state.monitor, false); break;
 	case DF_MEDIA_PRES_C64_RUNNING: df_c64_screen_init(&m->control.screen, d, false); break;
 	case DF_MEDIA_PRES_C64_CARTRIDGE: df_c64_cartridge_init(&m->control.cartridge, d); break;
 	case DF_MEDIA_PRES_C64_DISK: df_c64_disk_init(&m->control.disk, d, textures); break;
@@ -1697,10 +1699,17 @@ static void sync_monitor(df_media_monitor_state* m, df_media_presentation_kind k
 	}
 }
 
-bool df_media_monitor_advanced(const df_media_monitor_state* m, const df_display_state* display)
+bool df_media_monitor_advanced(df_media_monitor_state* m, const df_display_state* display)
 {
-	return !m->laid_out || m->display != display ||
-	       fabs(df_display_state_playback_position(display, df_av_now()) - m->drawn_position) > 0.001;
+	if (!m->laid_out || m->display != display)
+	{
+		return true;
+	}
+	if (m->kind == DF_MEDIA_PRES_AUDIO)
+	{
+		return df_music_visualizer_step(&m->control.audio, df_av_now());
+	}
+	return fabs(df_display_state_playback_position(display, df_av_now()) - m->drawn_position) > 0.001;
 }
 
 static bool monitor_needs_space(const df_media_monitor_state* m)
@@ -1958,13 +1967,10 @@ static uint32_t media_view_fn(void* app, ui_view* view, const ui_event* e, ui_re
 		}
 		if (e->id == DF_MEDIA_TIMER_TICK && s != NULL && s->display != NULL)
 		{
-			const df_selection_status_result st = df_view_state_selection_status(s);
-			if (st.is_playing || st.is_slideshow)
+			if (df_display_state_is_playing(s->display))
 			{
-				const bool compare = s->display->is_compare_video;
-				const bool allowed = !df_display_is_zoom_mode(s->display) && !df_display_is_comparison(s->display);
-				sync_fullscreen_transport(s, compare, allowed);
-				if (st.is_playing_media && media_state.block.root_switch.shown == 0u &&
+				df_view_media_update_playback(s);
+				if (df_display_state_is_playing_media(s->display) && media_state.block.root_switch.shown == 0u &&
 				    media_state.block.pic_switch.shown == 3u &&
 				    df_media_monitor_advanced(&media_state.monitor, s->display))
 				{
@@ -2156,7 +2162,8 @@ static uint32_t media_view_fn(void* app, ui_view* view, const ui_event* e, ui_re
 		if (e->id == ID_PIC_C64 || e->id == ID_STACK_MONITOR || e->id == ID_AUDIO_MONITOR)
 		{
 			ui_paint_event paint = e->in.paint;
-			if (e->id == ID_AUDIO_MONITOR && media_state.active_kind == DF_MEDIA_PRES_SID && media_state.overlay_active)
+			if (e->id == ID_AUDIO_MONITOR && media_state.overlay_active &&
+			    (media_state.active_kind == DF_MEDIA_PRES_SID || media_state.active_kind == DF_MEDIA_PRES_TRACKER))
 			{
 				const df_media_view_block* b = &media_state.block;
 				const ui_control* panels[] = {&b->overlay_left_bg.control, &b->overlay_centre_bg.control,
@@ -2487,6 +2494,11 @@ static void presentation_update_media_elements(df_view_state* s)
 
 void df_view_presentation_tick(df_view_state* s, double time_now)
 {
+	if (s != NULL && s->display != NULL && pres_state.block.pres_switch.shown == 2u &&
+	    df_display_state_is_playing_media(s->display) && df_media_monitor_advanced(&pres_state.monitor, s->display))
+	{
+		ui_changed(&pres_state.block.view, ID_PRES_MONITOR, 0);
+	}
 	if (pres_state.close_shown && time_now - pres_state.pointer_moved_at > DF_CLOSE_REST_SECONDS)
 	{
 		pres_state.close_shown = false;
@@ -2531,9 +2543,10 @@ const df_view_state* df_view_media_model_for_tests(void)
 	return media_state.model;
 }
 
-ld_rect df_media_view_sid_bounds_for_tests(void)
+ld_rect df_media_view_monitor_bounds_for_tests(void)
 {
-	return media_state.monitor.control.sid.layout_bounds;
+	return media_state.monitor.kind == DF_MEDIA_PRES_TRACKER ? media_state.monitor.control.tracker.bounds
+	                                                         : media_state.monitor.control.sid.layout_bounds;
 }
 
 void df_media_view_stack_bounds_for_tests(ld_rectf* out_monitor, ld_rectf* out_props)

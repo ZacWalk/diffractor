@@ -3245,8 +3245,8 @@ static void should_list_commodore_media_as_recorded(dd_test* t)
 
 	char exp_hex[16];
 	char got_hex[16];
-	/* lib64 rejects incomplete P00 wrappers instead of listing their bytes as a raw program. */
-	(void)snprintf(exp_hex, sizeof exp_hex, "%08x", UINT32_C(0xfe2f063f));
+	/* lib64 rejects incomplete P00 wrappers and CRT headers instead of listing their bytes as raw data. */
+	(void)snprintf(exp_hex, sizeof exp_hex, "%08x", UINT32_C(0x06bafe4d));
 	(void)snprintf(got_hex, sizeof got_hex, "%08x", checksum);
 	df_expect_text_ieq(t, df_cs(exp_hex), df_cs(got_hex),
 	                   "the text, screen codes and pixels match lib64's recorded listings", __FILE__, __LINE__);

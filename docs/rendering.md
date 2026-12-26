@@ -16,13 +16,12 @@ software, so Diffractor's executable takes neither, and its command line ignores
 does not know.
 
 libdesktop draws a window on the CPU when the window asks for software, while an agent session runs, and when the
-window is neither the application's main window (`PF_WINDOW_APP`) nor one that asks for the GPU (`PF_WINDOW_GPU`). No
-Diffractor window asks for the GPU:
+window is neither the application's main window (`PF_WINDOW_APP`) nor one that asks for the GPU (`PF_WINDOW_GPU`).
 
 | Window | Drawn by |
 | --- | --- |
 | The main window, on Windows | Direct3D 11 on a hardware device; the CPU rasteriser when none can be made |
-| The other screen | The CPU rasteriser |
+| The other screen on Windows | Direct3D 11 when available, otherwise the CPU rasteriser |
 | Menus, popups and dialogs | The CPU rasteriser |
 | Every window of an agent session (`-mcp`, `-tool:`) | The CPU rasteriser |
 | Every window on Linux | The CPU rasteriser, its frames presented through SDL_GPU |
@@ -102,6 +101,10 @@ textures alone ([Resilience](#resilience)).
 
 ## Presentation
 
+Stack views and dialogs in DIPs using `df_stack_gap`: 4 for a note under its label, 6 for compact controls,
+8 for ordinary controls and form rows, 12 between groups and 16 between sections. The window scales the
+layout once. Keep horizontal gaps and line spacing independent.
+
 `df_classify_media_presentation` decides how the display shows what is selected:
 
 | Selected | Shown as |
@@ -133,19 +136,24 @@ at 85 (`src/ui_panorama.c`). The other screen is given no panorama, so it shows 
 
 **Video.** Each new frame replaces the video's texture, and the viewer draws it with an overlay, where the subtitles
 are drawn ([Subtitles](#subtitles)). A still that replaces a video's frame lets go of the frame's texture.
+Playback ticks update the picture, time and scrubber without rebuilding unchanged selection properties or layout.
+While the user drags the scrubber, playback updates leave its position alone.
 
 **Audio.** The visualiser (`df_music_visualizer_paint`) draws 32 bars a channel from levels of 0 to 1000 that
-`src/av_visualizer.c` computes: an FFT of 1024 samples, binned by log frequency and smoothed. The left channel's bars
+`src/av_visualizer.c` computes: an FFT of 1024 samples, binned by log frequency and smoothed. The Hann window,
+bit reversal and FFT roots are computed once. Each stereo pair is a canvas part, so a change damages only
+the bounds of changed pairs, including where the previous bars stood. The left channel's bars
 rise and the right's fall. The player decodes ahead, but a window waits until playback reaches its centre
 (10.7 ms from its start at 48 kHz). Repainting the same instant does not advance the bars. Levels stay nearly
 linear near silence and compress louder peaks. Each pair shares a hue that varies with frequency and
 combined level, and grows more opaque as the sound gets louder. The band sits centred with margins, growing
 in whole multiples of 128 by 48 pixels up to 768 by 288, shrinking below 1x only for a smaller preview.
+In Fullscreen the background follows the band with 8 DIP of padding on each side.
 The rest line uses the text colour at 12% opacity.
 A left click runs Play (`DF_CMD_PLAY`).
 
 **The C64.** In Items and Fullscreen, the UI thread copies lib64's latest published BGRX8 picture into the view's own
-buffer when notified. Libdesktop's `UI_FRAMEBUFFER` uploads only a new picture and fits it without stretching,
+buffer when notified. Libdesktop's `UI_PICTURE` (via `ui_bind_pixels`) uploads only a new picture and fits it without stretching,
 above the centred Back and joystick buttons. Programs show the C64 listing without a second hex preview.
 Replacing or leaving the screen unbinds the pixels and drops the view's texture. A disk's listing is a separate
 texture, point-sampled at a whole scale and smoothed at any other.
@@ -240,9 +248,10 @@ ahead. A seek within 0.1 s of the last, while that one settles or during a scrub
 seek. Each new frame replaces the video's texture (`df_av_session_update_texture`); a frame that has not changed is
 skipped, and a hardware frame is copied to memory first.
 
-**To a texture.** `df_av_scaler_presentable_surface` makes a frame NV12 when it is 8-bit 4:2:0 and not HDR, P010 when
-it is 10-bit 4:2:0, and BGRX8, converted on the CPU, otherwise; NV12 and P010 also need YUV textures allowed and an
-even size, as Direct3D does. An interlaced frame is deinterlaced into two pictures (`df_av_deinterlace_field`). Its
+**To a texture.** `df_av_scaler_presentable_surface` makes a frame NV12 when it is 8-bit 4:2:0, P010 when it is
+10-bit 4:2:0, and BGRX8 otherwise; NV12 and P010 also need YUV textures allowed and an even
+size, as Direct3D does. HDR is always BGRX8, tone mapped as it is converted, because a libdesktop texture converts its
+planes with their matrix alone. An interlaced frame is deinterlaced into two pictures (`df_av_deinterlace_field`). Its
 colour matrix is the one the stream states, or else BT.2020 for BT.2020, PQ or HLG video, BT.709 for video 1280 wide
 or more than 576 high, and BT.601 below that; the range is limited unless the stream says full.
 
@@ -255,6 +264,13 @@ the presenter's inspection and removal. The worker wakes when a queued picture b
 for the UI's next turn.
 A busy UI therefore drops display frames rather than throttling decoding to its refresh rate. Silent video follows
 the monotonic clock through UI stalls too. Paused pictures and seek settling keep their requested frames.
+
+**Catching up.** Before each decode the worker gives the decoder the clock's position
+(`df_av_format_decoder_set_video_deadline`). A picture already a frame behind it leaves the decoder before it is
+copied or converted, which is most of a picture's cost, though one is kept every `DF_AV_CATCH_UP_MAX_GAP` (0.1 s) so
+the picture still moves. While the pictures come out `DF_AV_CATCH_UP_SKIP_LAG` (0.1 s) behind, the decoder also skips
+those no other picture refers to (`AVDISCARD_NONREF`). A decode that falls behind therefore drops frames and keeps to
+the audio rather than playing slowly. Thumbnails, paused pictures, scrubbing and seek settling set no deadline.
 
 ## Hardware video
 
@@ -270,13 +286,18 @@ names no device (`df_av_platform_hw_decode_target`).
 
 Other formats - 10-bit or 4:2:2 H.264, 4:2:2 HEVC - decode in software from the start (`df_av_hw_decode_eligible`),
 a stream whose format the probe did not settle is left for the decoder to answer, and cover art never decodes in
-hardware. Every hardware session shares one decode device (`acquire_hw_decode_device`): the render device when it
-carries the video interfaces, else a device of its own on the render adapter, else FFmpeg's default; a device that
-has been removed is replaced as the next video opens. `src/platform_win_av.c` asks the device for the codec's
+hardware. Every hardware session shares one decode device (`acquire_hw_decode_device`): a device of its own on the
+render adapter (`df_av_platform_create_hw_device`), else FFmpeg's default; a device that has been removed is replaced
+as the next video opens. It is never the render device: every picture is copied to memory anyway, and the render
+device's immediate context would queue each decode behind the UI thread's uploads and presents, which wait for the
+display's refresh - 4K60 then decoded at about 42 frames a second. `src/platform_win_av.c` asks the device for the codec's
 profile, an output format - P010 above 8 bits, NV12 otherwise - and a decoder configuration at the video's size, and
 a video it cannot decode logs "no ... hardware decoder at ... - decoding in software". A hardware decoder runs one
-thread with the read-ahead's frames and 4 more (`extra_hw_frames`). libdesktop's textures take pixels, so its frames
-are copied to memory to upload (`df_av_frame_request_cpu_frames`). A decoder that offers no hardware surface falls
+thread with the read-ahead's frames and 4 more (`extra_hw_frames`). Progressive pictures use
+[libdesktop's device surfaces](../../libdesktop/docs/platform.md) where possible. Conversion, scaling and
+presentation stay on the GPU. When a device surface cannot be made the copy is pipelined (`df_av_hw_download`): each
+picture is copied into one of two staging textures as it is decoded and read out when the next one arrives, or when
+the packets run out. This overlaps the copy with decoding; an interlaced picture is copied at once. A decoder that offers no hardware surface falls
 back to software and logs "hardware decode refused - decoding ... in software"; a frame that cannot be copied is
 logged once.
 
@@ -286,9 +307,11 @@ Video with a PQ or HLG transfer is HDR. Its reference white is 203 nits, and a P
 its mastering display's maximum, each held to 203-10000 nits, else 1000 nits. swscale maps the signal into BT.709 as
 a 33 x 33 x 33 cube: PQ through the BT.2390 roll-off, HLG without one, highlights desaturated, and the output encoded
 for BT.1886. HDR10+ metadata is ignored. Eight cubes are cached, and a signal swscale cannot map logs "swscale could
-not map this HDR signal". The cube is applied on the CPU (`tone_map_rows`, through `draw_tone_map_apply`) where a
-frame is converted there: a frame shown as BGRX8, and the frames `df_av_scaler_scale_av_frame` makes for frame grabs
-and thumbnails.
+not map this HDR signal". Device surfaces apply the matrix and cube together. For CPU-backed 8- and 10-bit
+4:2:0 pictures with hardware playback enabled, `pf_tone_mapper_apply` reads BGRX8 back for layer composition. Unsupported
+formats, a refused or lost device, thumbnails and frame grabs use swscale and `tone_map_rows` on the CPU.
+For both SDR and HDR the texture table holds a reference to the prepared picture rather than copying its pixels.
+The decoder can reuse that picture only when the last texture and presenter have let it go.
 
 ## HDR stills
 

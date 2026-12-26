@@ -146,6 +146,7 @@ typedef struct df_app_state
 	df_av_player* player;
 	df_edit_view_state edit_view_state;
 	df_movie_view_state movie_view_state;
+	uint64_t language_request;
 
 	uintptr_t mailbox_view; /* atomic ui_view*: the title view, which hears posts and ticks; 0 while no window */
 	bool video_timer_running;
@@ -196,8 +197,9 @@ typedef struct df_app_state
 	char pending_instance_file[DF_PATH_CAP];
 	bool forwarded_launch;
 	bool instance_ready;
-	uint32_t instance_takes_files; /* atomic: DF_INSTANCE_*, published by the UI thread for the receiver's thread */
-	uint32_t instance_open_queued; /* atomic: open_pending_instance_file_task is posted and has not yet run */
+	uint32_t instance_takes_files;  /* atomic: DF_INSTANCE_*, published by the UI thread for the receiver's thread */
+	uint32_t instance_reuse_window; /* atomic: the reuse_existing_window setting, published by the UI thread */
+	uint32_t instance_open_queued;  /* atomic: open_pending_instance_file_task is posted and has not yet run */
 	bool instance_claim_retry;
 	double next_instance_claim;
 	double next_face_book_poll;
@@ -427,45 +429,113 @@ void df_load_setting_language(void)
 	{
 		return;
 	}
-	(void)df_text_set_language(lang, NULL);
+	const dd_status st = df_text_set_language(lang, NULL);
+	if (st != DD_OK)
+	{
+		df_log(df_cs("Load language"), dd_status_name(st));
+		return;
+	}
 	df_register_file_group_spellings();
 }
 
-static void on_location_language_task(dd_view_u8 payload)
+typedef struct df_language_request
 {
-	char lang_buf[DF_SHORT_TEXT_CAP];
-	if (payload.len > sizeof lang_buf)
+	uint64_t generation;
+	dd_string code;
+	df_po_load_result catalog;
+	dd_status status;
+} df_language_request;
+
+static void language_error(dd_status st)
+{
+	df_log(df_cs("Select language"), dd_status_name(st));
+	(void)df_dialog_message(DF_ICON_ERROR, df_tt(DF_T_COMMAND_LANGUAGE), dd_status_name(st), NULL, NULL);
+}
+
+static void apply_language(dd_string code, df_po_entry_view entries)
+{
+	const dd_status st = df_text_load_lang(code, entries, NULL);
+	if (st != DD_OK)
 	{
+		language_error(st);
 		return;
 	}
-	const dd_string lang = {payload.p, payload.len};
-	df_location_cache_set_display_language(&state.locations, lang);
-	df_frame_invalidate_view(DF_VIEW_INVALID_SIDEBAR);
+	df_settings* s = df_setting();
+	df_text_copy(dd_slice_of(s->language, sizeof s->language), code);
+	df_register_file_group_spellings();
+	df_location_cache_set_display_language(&state.locations, code);
+	df_view_state* vs = df_view_state_instance();
+	df_view_state_display_language_changed(vs);
+	df_frame_view_changed(vs->view_mode);
+	df_frame_invalidate_view(DF_VIEW_INVALID_VISUAL_OPTIONS | DF_VIEW_INVALID_SIDEBAR);
+}
+
+static void release_language(void* block)
+{
+	df_language_request* request = block;
+	if (request->status == DD_OK)
+	{
+		df_po_load_result_free(&request->catalog);
+	}
+	dd_free(df_alloc(), request, sizeof *request);
+}
+
+static void language_ready(void* block)
+{
+	df_language_request* request = block;
+	if (!df_app_is_closing() && request->generation == state.language_request)
+	{
+		if (request->status == DD_OK)
+		{
+			const df_array* entries = &request->catalog.entries;
+			apply_language(request->code, (df_po_entry_view){(const df_po_entry*)entries->p, entries->count});
+		}
+		else
+		{
+			language_error(request->status);
+		}
+	}
+	release_language(request);
+}
+
+static void read_language(void* block)
+{
+	df_language_request* request = block;
+	request->status = df_text_read_catalog(request->code, &request->catalog, NULL);
+	const dd_status st = df_ui_post_owned(language_ready, request, release_language);
+	if (st != DD_OK && !df_app_is_closing())
+	{
+		df_log(df_cs("Language result"), dd_status_name(st));
+	}
 }
 
 void df_frame_select_language(dd_string lang_code)
 {
-	df_settings* s = df_setting();
-	const dd_string copied = df_text_copy(dd_slice_of(s->language, sizeof s->language), lang_code);
-
-	if (copied.len == 0 || df_text_ieq(copied, df_cs("en")))
+	++state.language_request;
+	const dd_string code = lang_code.len != 0 ? lang_code : df_cs("en");
+	if (df_text_ieq(code, df_text_language()) && df_text_ieq(code, df_cs(df_setting()->language)))
 	{
-		(void)df_text_set_language(df_cs("en"), NULL);
+		return;
 	}
-	else
+	if (df_text_ieq(code, df_cs("en")))
 	{
-		(void)df_text_set_language(copied, NULL);
-		df_register_file_group_spellings();
+		apply_language(df_cs("en"), (df_po_entry_view){0});
+		return;
 	}
-
-	df_view_state* vs = df_view_state_instance();
-	df_view_state_display_language_changed(vs);
-	df_frame_view_changed(vs->view_mode);
-
-	const dd_view_u8 payload = {copied.p, copied.len <= DF_TASK_PAYLOAD ? copied.len : DF_TASK_PAYLOAD};
-	/* plain data: refused only while closing, when place names no longer show */
-	(void)df_async_post(DF_QUEUE_LOCATION, on_location_language_task, payload);
-	df_frame_invalidate_view(DF_VIEW_INVALID_VISUAL_OPTIONS | DF_VIEW_INVALID_SIDEBAR);
+	df_language_request* request = dd_alloc(df_alloc(), sizeof *request);
+	if (request == NULL)
+	{
+		language_error(DD_NO_MEMORY);
+		return;
+	}
+	*request = (df_language_request){.generation = state.language_request,
+	                                 .code = df_intern(code),
+	                                 .status = DD_CANCELLED};
+	const dd_status st = df_async_post_owned(DF_QUEUE_WORK, read_language, request, release_language);
+	if (st != DD_OK && !df_app_is_closing())
+	{
+		language_error(st);
+	}
 }
 
 /* ---- Crash guard & safe start -------------------------------------------------------------------------------- */
@@ -855,18 +925,19 @@ static void open_pending_instance_file(void)
 	}
 }
 
-/* UI thread. The receiver's thread may not read the views or dialogs, so it acts on this answer instead. */
+/* UI thread. The receiver's thread may not read the views, dialogs or settings, so it acts on these answers instead. */
 static void publish_instance_state(void)
 {
 	const bool busy = df_dialog_is_open() || !view_gives_way();
 	sys_atomic_store_u32(&state.instance_takes_files, busy ? DF_INSTANCE_BUSY : DF_INSTANCE_TAKES_FILES);
+	sys_atomic_store_u32(&state.instance_reuse_window, df_setting()->reuse_existing_window ? 1u : 0u);
 }
 
 /* The receiver's thread. */
 static bool accept_instance_files(void* ctx, dd_view_string args)
 {
 	(void)ctx;
-	if (!df_setting()->reuse_existing_window || args.len == 0 || df_app_is_closing())
+	if (sys_atomic_load_u32(&state.instance_reuse_window) == 0u || args.len == 0 || df_app_is_closing())
 	{
 		return false;
 	}
@@ -930,6 +1001,7 @@ static bool reuse_running_instance(bool forward_file)
 
 	const df_command_line* cl = df_command_line_get();
 	const bool forward = forward_file && df_command_line_can_forward_file(cl);
+	sys_atomic_store_u32(&state.instance_reuse_window, 1u);
 
 	for (int attempt = 0; attempt < 2; attempt++)
 	{
@@ -2768,7 +2840,7 @@ static void update_other_screen_with_monitors(const pf_monitor* all, size_t coun
 		memset(&desc, 0, sizeof desc);
 		desc.kind = PF_WINDOW_PRESENTATION;
 		desc.owner = DF_WINDOW_MAIN;
-		desc.flags = PF_WINDOW_NO_FOCUS;
+		desc.flags = PF_WINDOW_NO_FOCUS | PF_WINDOW_GPU;
 		desc.placement.bounds = target->bounds;
 		desc.placement.valid = true;
 		if (pf_window_open(DF_WINDOW_OTHER_SCREEN, &desc) == DD_OK)
@@ -3507,16 +3579,30 @@ void df_frame_complete_pending_events(void)
 		{
 			const bool whole = sys_atomic_exchange_u32(&state.view_redraw_whole, 0u) != 0;
 			const bool scrubber = pop_invalid_flag(DF_VIEW_INVALID_SCRUBBER);
-			const bool thumbnail_only = df_view_items_paint_staged_thumbnails(ops == &df_view_items_ops && !whole &&
-			                                                                  !scrubber);
-			if (!thumbnail_only && ops != NULL && ops->view != NULL)
+			const bool thumbnails = df_view_items_paint_staged_thumbnails(ops == &df_view_items_ops && !whole);
+			const bool playback_only = scrubber && !whole && (ops == &df_view_items_ops || ops == &df_view_media_ops);
+			if (playback_only)
+			{
+				if (ops == &df_view_items_ops)
+				{
+					df_view_items_update_playback(vs);
+				}
+				else
+				{
+					df_view_media_update_playback(vs);
+				}
+			}
+			else if (!thumbnails && ops != NULL && ops->view != NULL)
 			{
 				ui_update_view(ops->view());
 			}
-			df_view_selector_display_changed();
-			if (state.other_screen_shown && df_view_presentation_ops.view != NULL)
+			if (!playback_only || thumbnails)
 			{
-				ui_update_view(df_view_presentation_ops.view());
+				df_view_selector_display_changed();
+				if (state.other_screen_shown && df_view_presentation_ops.view != NULL)
+				{
+					ui_update_view(df_view_presentation_ops.view());
+				}
 			}
 		}
 
@@ -3609,7 +3695,7 @@ static bool video_visible(const df_view_state* vs)
 {
 	return df_frame_is_open() && vs->display != NULL && vs->display->session != NULL &&
 	       vs->display->player_media_info.has_video &&
-	       (df_view_state_is_items_or_media_view(vs) || state.other_screen_shown);
+	       (df_view_state_is_items_or_media_view(vs) || vs->view_mode == DF_VIEW_TYPE_EDIT || state.other_screen_shown);
 }
 
 static void present_video(df_view_state* vs, double now)
@@ -3621,6 +3707,10 @@ static void present_video(df_view_state* vs, double now)
 	if (vs->view_mode == DF_VIEW_TYPE_ITEMS)
 	{
 		df_view_items_video_frame_changed(vs->display);
+	}
+	else if (vs->view_mode == DF_VIEW_TYPE_EDIT)
+	{
+		df_edit_view_media_changed(true);
 	}
 	df_view_media_video_frame_changed(vs->display, vs->view_mode == DF_VIEW_TYPE_MEDIA, state.other_screen_shown);
 }
@@ -3656,7 +3746,12 @@ static void tick(void)
 		(void)df_ui_deliver_parked();
 		(void)df_command_status_drain_pending();
 		df_view_state_tick(vs, now);
+		if (vs->view_mode == DF_VIEW_TYPE_EDIT && !video && vs->display != NULL && vs->display->session != NULL)
+		{
+			df_edit_view_media_changed(false);
+		}
 		df_view_items_tick(vs, now);
+		df_sidebar_tick(vs);
 		df_tutorial_tick();
 
 		pf_monitor monitors[DF_MAX_MONITORS];
@@ -4086,6 +4181,7 @@ static ui_theme task_theme(const ui_view* view)
 
 bool df_frame_task_event(ui_view* view, const ui_event* e, df_view_type type)
 {
+	const bool metadata = type == DF_VIEW_TYPE_BATCH && df_batch_mode() == DF_BATCH_MODE_METADATA;
 	if (e->type == UI_EV_PAINT)
 	{
 		const ui_def* d = ui_def_find(view, e->id);
@@ -4101,7 +4197,7 @@ bool df_frame_task_event(ui_view* view, const ui_event* e, df_view_type type)
 		if (p->text != NULL && draw_font_make(p->text, &desc, &font) == DD_OK)
 		{
 			const ui_theme theme = task_theme(view);
-			const uint32_t ink = type == DF_VIEW_TYPE_OPTIONS ? UINT32_C(0xFFC7782D) : theme.text;
+			const uint32_t ink = type == DF_VIEW_TYPE_OPTIONS || metadata ? UINT32_C(0xFFC7782D) : theme.text;
 			df_draw_icon(p, &theme, font, d->icon, (ld_rectf){0, 0, d->width, d->height}, ui_color_draw(ink),
 			             (draw_color){0});
 		}
@@ -4133,7 +4229,8 @@ bool df_frame_task_event(ui_view* view, const ui_event* e, df_view_type type)
 	if (room > 0.0f && split->dragging == 0)
 	{
 		const int32_t saved = df_settings_view_splitter(df_setting(), type);
-		const float width = saved > 0 ? (float)saved : 360.0f;
+		const float preferred = metadata ? fmaxf(360.0f, room * 0.6f) : 360.0f;
+		const float width = saved > 0 ? (float)saved : preferred;
 		const float least = fminf((float)view->def[0].min, room * 0.5f);
 		split->position = 1.0f - df_clamp_f32(width, least, room - least) / room;
 		ui_update(view, view->def[0].id);
@@ -4202,7 +4299,7 @@ uint32_t df_frame_common_event(ui_view* view, const ui_event* e, ui_reply* reply
 	{
 		/* Entries consume Escape. A cancelled drag or inline rename must not close the task. */
 		const ui_def* field = view != NULL ? ui_def_find(view, e->id) : NULL;
-		if (field != NULL && (field->kind == UI_EDIT || field->kind == UI_TEXT_AREA || field->kind == UI_NUMBER) &&
+		if (field != NULL && (field->kind == UI_EDIT || field->kind == UI_NUMBER) &&
 		    !df_view_state_is_items_or_media_view(df_view_state_instance()) && view->window != NULL &&
 		    (view == ui_window_view(view->window, DF_SLOT_CLIENT) ||
 		     view == ui_window_view(view->window, DF_SLOT_EDIT_PANEL)))
@@ -4393,6 +4490,7 @@ dd_status df_frame_start_window(bool offscreen, dd_error* error)
 		df_settings_reset_presentation();
 	}
 	df_frame_apply_run_settings();
+	(void)df_text_languages(); /* Cache the installed choices before the window starts handling menu queries. */
 	df_load_setting_language();
 
 	df_index_state_init_item_index(&state.index);
@@ -4540,43 +4638,6 @@ static void player_save_media_position(void* ctx, dd_string path, double positio
 
 /* ---- Application start & stop -------------------------------------------------------------------------------- */
 
-static dd_status join_args(dd_view_string args, dd_slice_u8 out, dd_string* text)
-{
-	txt_str_out joined = txt_str_out_make(out);
-	for (size_t i = 1; i < args.len; i++)
-	{
-		if (i > 1)
-		{
-			txt_str_out_byte(&joined, ' ');
-		}
-		const dd_string a = args.p[i];
-		const bool has_space = a.len != 0 && memchr(a.p, ' ', a.len) != NULL;
-		if (has_space)
-		{
-			txt_str_out_byte(&joined, '"');
-		}
-		txt_str_out_add(&joined, a);
-		if (has_space)
-		{
-			txt_str_out_byte(&joined, '"');
-		}
-	}
-	if (!txt_str_out_fits(&joined))
-	{
-		return DD_TOO_LARGE;
-	}
-	*text = txt_str_out_text(&joined);
-	return DD_OK;
-}
-
-static dd_status parse_start_args(df_command_line* cl, dd_view_string args)
-{
-	char cmd_buf[DF_MESSAGE_CAP];
-	dd_string cmd_text;
-	const dd_status st = join_args(args, dd_slice_of(cmd_buf, sizeof cmd_buf), &cmd_text);
-	return st == DD_OK ? df_command_line_parse(cl, cmd_text) : st;
-}
-
 static bool is_path_absolute(dd_string p)
 {
 	if (p.len >= 3 && ((p.p[0] >= 'A' && p.p[0] <= 'Z') || (p.p[0] >= 'a' && p.p[0] <= 'z')) && p.p[1] == ':' &&
@@ -4684,7 +4745,7 @@ dd_status df_app_start(void* ctx, const pf_start* start)
 	}
 
 	df_command_line* cl = df_command_line_get();
-	const dd_status cmd_status = parse_start_args(cl, start->args);
+	const dd_status cmd_status = df_command_line_parse_args(cl, start->args);
 	if (cmd_status != DD_OK)
 	{
 		state.console_mode = true;
@@ -5902,6 +5963,7 @@ df_photo_edit_test_layout df_frame_test_photo_edit_layout(void)
 		ui_frame frame;
 		dd_pack pack = {.alloc = df_alloc()};
 		const ui_snapshot* snap = NULL;
+		uint32_t quality_id = 0;
 		for (int32_t checked = 0; checked <= 1; ++checked)
 		{
 			*preview_state = checked ? UI_COMMAND_CHECKED : 0;
@@ -5911,6 +5973,50 @@ df_photo_edit_test_layout df_frame_test_photo_edit_layout(void)
 			{
 				const ui_snapshot_node* preview = frame_test_chrome_node(snap, status, DF_STATUS_EDIT_PREVIEW);
 				const ui_snapshot_node* save = frame_test_chrome_node(snap, status, DF_STATUS_BOTTOM_BUTTON);
+				const ui_snapshot_node* quality_label = NULL;
+				const ui_snapshot_node* quality_slider = NULL;
+				const ui_snapshot_node* quality_number = NULL;
+				const dd_string quality_name = df_tt(DF_T_OPTIONS_JPEG_QUALITY);
+				const ui_snapshot_node_list nodes = ui_snapshot_nodes(snap);
+				for (size_t i = 0; i < nodes.len; ++i)
+				{
+					const ui_snapshot_node* node = &nodes.p[i];
+					if (node->view != panel->index || !dd_string_eq(ui_snapshot_string(snap, node->name), quality_name))
+					{
+						continue;
+					}
+					if (node->role == UI_ROLE_SLIDER)
+					{
+						quality_slider = node;
+						quality_id = node->id;
+					}
+					else if (node->role == UI_ROLE_SPIN_BOX)
+					{
+						quality_number = node;
+					}
+					else if (node->kind == UI_LABEL)
+					{
+						quality_label = node;
+					}
+				}
+				result.quality_row = quality_label != NULL && quality_slider != NULL && quality_number != NULL &&
+				                     quality_label->parent == quality_slider->parent &&
+				                     quality_slider->parent == quality_number->parent &&
+				                     quality_label->x + quality_label->width <= quality_slider->x &&
+				                     quality_slider->x + quality_slider->width <= quality_number->x &&
+				                     quality_label->y < quality_number->y + quality_number->height &&
+				                     quality_label->y + quality_label->height > quality_number->y;
+				if (result.quality_row && (size_t)quality_label->parent < nodes.len)
+				{
+					const ui_snapshot_node* const quality_row = &nodes.p[quality_label->parent];
+					const float scale = panel->scale;
+					const int32_t inset = (int32_t)lround(8.0 * (double)scale);
+					const int32_t panel_left = (int32_t)lround((double)panel->bounds.x * (double)scale);
+					const int32_t panel_right = panel_left +
+					                            (int32_t)lround((double)panel->bounds.width * (double)scale);
+					result.quality_row = quality_row->x == panel_left + inset &&
+					                     quality_row->x + quality_row->width == panel_right - inset;
+				}
 				const bool matches = save != NULL && preview != NULL && preview->command == DF_CMD_EDIT_ITEM_PREVIEW &&
 				                     ((preview->state & UI_STATE_CHECKED) != 0) == (checked != 0) &&
 				                     frame_test_preview_accent(&frame, status, preview, theme.accent) == (checked != 0);
@@ -5934,10 +6040,15 @@ df_photo_edit_test_layout df_frame_test_photo_edit_layout(void)
 
 		const ld_size narrow = {480, 1000};
 		ui_window_resize(w, narrow, 1.5f);
+		(void)ui_reveal(panel, quality_id, 0);
 		(void)ui_window_frame(w, &hc.scratch, &frame);
 		if (ui_window_snapshot(w, &pack, &snap) == DD_OK)
 		{
 			const ui_snapshot_node* more = frame_test_chrome_node(snap, status, DF_STATUS_MORE);
+			const ui_snapshot_node* quality_label = NULL;
+			const ui_snapshot_node* quality_slider = NULL;
+			const ui_snapshot_node* quality_number = NULL;
+			const dd_string quality_name = df_tt(DF_T_OPTIONS_JPEG_QUALITY);
 			const ui_snapshot_node_list nodes = ui_snapshot_nodes(snap);
 			for (size_t i = 0; i < nodes.len; ++i)
 			{
@@ -5948,6 +6059,30 @@ df_photo_edit_test_layout df_frame_test_photo_edit_layout(void)
 				{
 					result.narrow_save = true;
 				}
+				if (node->view == panel->index && dd_string_eq(ui_snapshot_string(snap, node->name), quality_name))
+				{
+					if (node->role == UI_ROLE_SLIDER)
+					{
+						quality_slider = node;
+					}
+					else if (node->role == UI_ROLE_SPIN_BOX)
+					{
+						quality_number = node;
+					}
+					else if (node->kind == UI_LABEL)
+					{
+						quality_label = node;
+					}
+				}
+			}
+			if (quality_label != NULL && quality_slider != NULL && quality_number != NULL &&
+			    quality_label->parent == quality_slider->parent && quality_slider->parent == quality_number->parent &&
+			    (size_t)quality_label->parent < nodes.len)
+			{
+				const ui_snapshot_node* const row = &nodes.p[quality_label->parent];
+				result.quality_wrapped = quality_label->y + quality_label->height <= quality_slider->y &&
+				                         quality_slider->y == quality_number->y && quality_slider->x == row->x &&
+				                         quality_label->height < quality_slider->height;
 			}
 			dd_block_free(&snap->block, df_alloc());
 		}

@@ -891,22 +891,18 @@ static void add_child_folder_completions(dd_string query, dd_view_string query_p
 	dd_pack pack = {.alloc = df_alloc()};
 	const dd_block* listing = NULL;
 	dd_error err = {0};
-	if (sys_dir_list(folder, &scratch, &pack, &listing, &err) == DD_OK && listing != NULL)
+	const bool show_hidden = df_setting()->show_hidden;
+	if (sys_listing_list(folder, show_hidden, &scratch, &pack, &listing, &err) == DD_OK && listing != NULL)
 	{
 		size_t count = 0;
-		const sys_dir_record* entries = sys_dir_list_entries(listing, &count);
-		const bool show_hidden = df_setting()->show_hidden;
+		const sys_entry* entries = sys_listing_entries(listing, &count);
 		for (size_t i = 0; i < count; ++i)
 		{
-			if (entries[i].kind != SYS_KIND_DIRECTORY)
+			if ((entries[i].flags & SYS_STATE_DIRECTORY) == 0)
 			{
 				continue;
 			}
-			if (!show_hidden && (entries[i].attributes & SYS_ATTR_HIDDEN) != 0)
-			{
-				continue;
-			}
-			const dd_string name = dd_block_string(listing, entries[i].name);
+			const dd_string name = sys_listing_name(listing, &entries[i]);
 			char pbuf[DF_PATH_CAP];
 			const dd_string joined = df_path_combine(folder, name, dd_slice_of((uint8_t*)pbuf, sizeof pbuf));
 			df_match_highlights m;
@@ -1909,23 +1905,18 @@ static void dest_enumerate_child_folders(dd_string folder, bool show_hidden, df_
 	pack.alloc = df_alloc();
 	const dd_block* listing = NULL;
 	dd_error err = {0};
-	if (sys_dir_list(folder, &scratch, &pack, &listing, &err) == DD_OK && listing != NULL)
+	if (sys_listing_list(folder, show_hidden, &scratch, &pack, &listing, &err) == DD_OK && listing != NULL)
 	{
 		size_t count = 0;
-		const sys_dir_record* entries = sys_dir_list_entries(listing, &count);
+		const sys_entry* entries = sys_listing_entries(listing, &count);
 		for (size_t i = 0; i < count; ++i)
 		{
-			if (entries[i].kind != SYS_KIND_DIRECTORY)
+			if ((entries[i].flags & SYS_STATE_DIRECTORY) == 0)
 			{
 				continue;
 			}
-			if (!show_hidden && (entries[i].attributes & SYS_ATTR_HIDDEN) != 0)
-			{
-				continue;
-			}
-			const dd_string name = dd_block_string(listing, entries[i].name);
-			if (name.len == 0 || (name.len == 1 && name.p[0] == '.') ||
-			    (name.len == 2 && name.p[0] == '.' && name.p[1] == '.'))
+			const dd_string name = sys_listing_name(listing, &entries[i]);
+			if (name.len == 0)
 			{
 				continue;
 			}

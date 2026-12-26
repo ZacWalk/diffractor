@@ -709,10 +709,10 @@ static void should_report_file_presence(dd_test* t)
 	dd_pack pack = {0};
 	pack.alloc = df_alloc();
 	const dd_block* listing = NULL;
-	if (DD_EXPECT_OK(t, sys_dir_list(scratch, &arena, &pack, &listing, NULL)))
+	if (DD_EXPECT_OK(t, sys_listing_list(scratch, true, &arena, &pack, &listing, NULL)))
 	{
 		size_t count = 0;
-		(void)sys_dir_list_entries(listing, &count);
+		(void)sys_listing_entries(listing, &count);
 		df_expect_size_eq(t, 2, count, "both files enumerated", __FILE__, __LINE__);
 		dd_block_free(listing, df_alloc());
 	}
@@ -871,10 +871,10 @@ static void should_save_a_blob_without_truncating_the_destination(dd_test* t)
 	dd_pack pack = {0};
 	pack.alloc = df_alloc();
 	const dd_block* listing = NULL;
-	if (DD_EXPECT_OK(t, sys_dir_list(scratch, &arena, &pack, &listing, NULL)))
+	if (DD_EXPECT_OK(t, sys_listing_list(scratch, true, &arena, &pack, &listing, NULL)))
 	{
 		size_t count = 0;
-		(void)sys_dir_list_entries(listing, &count);
+		(void)sys_listing_entries(listing, &count);
 		df_expect_size_eq(t, 1, count, "the save leaves only the destination behind", __FILE__, __LINE__);
 		dd_block_free(listing, df_alloc());
 	}
@@ -1656,6 +1656,23 @@ static void should_read_switches_from_a_long_command_line(dd_test* t)
 	t->tally.refuse_at = 0;
 	dd_test_expect_status(t, DD_NO_MEMORY, refused, "a refused allocation stops the parse", __FILE__, __LINE__);
 	DD_EXPECT(t, cl->profile_folder[0] == '\0' && !cl->no_gpu && !cl->new_window);
+	dd_free(t->alloc, cl, sizeof *cl);
+}
+
+// Review of the C port - an argument the shell passed whole stays whole, whatever quotes or white space it holds,
+// as a Linux file name may.
+static void should_parse_start_arguments_whole(dd_test* t)
+{
+	df_command_line* cl = dd_alloc(t->alloc, sizeof *cl);
+	if (!DD_EXPECT(t, cl != NULL))
+	{
+		return;
+	}
+	const dd_string args[] = {df_cs("diffractor"), df_cs("-profile:a\" b\tc"), df_cs(""), df_cs("-no-gpu")};
+	DD_EXPECT_OK(t, df_command_line_parse_args(cl, (dd_view_string){args, 4}));
+	df_expect_text_eq(t, df_cs("a\" b\tc"), df_cs(cl->profile_folder), "the quoted argument is one value", __FILE__,
+	                  __LINE__);
+	df_expect_bool_eq(t, true, cl->no_gpu, "and the next argument is still read", __FILE__, __LINE__);
 	dd_free(t->alloc, cl, sizeof *cl);
 }
 
@@ -2621,6 +2638,7 @@ static const dd_test_case util_cases[] = {
 	{"Should match wildcard", should_match_wildcard},
 	{"Should compare versions", should_compare_versions},
 	{"Should parse command line", should_parse_command_line},
+	{"Should parse start arguments whole", should_parse_start_arguments_whole},
 	{"Should read switches from a long command line", should_read_switches_from_a_long_command_line},
 	{"Should trim strings", should_trim_strings},
 	{"Should format text", should_format_text},

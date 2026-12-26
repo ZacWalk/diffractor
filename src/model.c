@@ -1424,15 +1424,15 @@ typedef struct hover_thumb_task
 	const df_encoded_image* thumbnail;
 	const df_encoded_image* cover_art;
 	uint32_t epoch;
-	bool skipped; /* superseded before it decoded */
+	bool skipped;        /* superseded before it decoded */
+	df_ui_parcel parcel; /* the delivery that settles hover_thumbnail_pending */
 } hover_thumb_task;
 
 static void queue_hover_thumbnail(df_view_state* self);
 
-static void hover_thumb_ui_fn(dd_view_u8 payload)
+static void hover_thumb_ui_fn(df_ui_parcel* parcel)
 {
-	hover_thumb_task* msg = NULL;
-	memcpy(&msg, payload.p, sizeof msg);
+	hover_thumb_task* msg = (hover_thumb_task*)((uint8_t*)parcel - offsetof(hover_thumb_task, parcel));
 	df_view_state* s = msg->state;
 	s->hover_thumbnail_pending = false;
 	const bool newer = msg->generation != s->hover_thumbnail_generation;
@@ -1512,13 +1512,8 @@ static void hover_thumb_worker_fn(dd_view_u8 payload)
 		}
 	}
 
-	if (df_ui_post(hover_thumb_ui_fn, DF_PAYLOAD(task)) != DD_OK)
-	{
-		df_image_release(task->surface);
-		df_encoded_image_release(task->thumbnail);
-		df_encoded_image_release(task->cover_art);
-		dd_free(df_alloc(), task, sizeof *task);
-	}
+	/* A parcel, never refused and never dropped with its results: only its delivery clears hover_thumbnail_pending. */
+	df_ui_post_parcel(&task->parcel, hover_thumb_ui_fn);
 }
 
 static void discard_hover_thumb(void* ctx, dd_view_u8 payload)
@@ -4400,26 +4395,22 @@ static dd_string find_sibling_folder(dd_string current, bool is_forward, bool sh
 	const dd_block* listing = NULL;
 	dd_string result = df_string_empty();
 
-	if (sys_dir_list(parent, &scratch, &pack, &listing, NULL) == DD_OK && listing != NULL)
+	if (sys_listing_list(parent, show_hidden, &scratch, &pack, &listing, NULL) == DD_OK && listing != NULL)
 	{
 		size_t count = 0;
-		const sys_dir_record* entries = sys_dir_list_entries(listing, &count);
+		const sys_entry* entries = sys_listing_entries(listing, &count);
 		df_array peers;
 		df_array_init(&peers, sizeof(dd_string));
 		for (size_t i = 0; i < count; ++i)
 		{
-			if (entries[i].kind != SYS_KIND_DIRECTORY)
-			{
-				continue;
-			}
-			if (!show_hidden && (entries[i].attributes & SYS_ATTR_HIDDEN) != 0)
+			if ((entries[i].flags & SYS_STATE_DIRECTORY) == 0)
 			{
 				continue;
 			}
 			dd_string* slot = (dd_string*)df_array_push(&peers);
 			if (slot != NULL)
 			{
-				*slot = dd_block_string(listing, entries[i].name);
+				*slot = sys_listing_name(listing, &entries[i]);
 			}
 		}
 		(void)df_array_sort(&peers, cmp_dd_string_icmp, NULL);

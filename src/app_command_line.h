@@ -44,8 +44,12 @@ df_command_line* df_command_line_get(void);
 /* Resets cl to defaults ("*" test_filter, all flags false, empty paths). */
 void df_command_line_reset(df_command_line* cl);
 
-/* Parses command_line_text into cl. */
+/* Parses command_line_text into cl, splitting it at white space outside double quotes. */
 dd_status df_command_line_parse(df_command_line* cl, dd_string command_line_text);
+
+/* Parses the process's arguments, program first, into cl: each is one part as given, whatever quotes or white space it
+   holds. DD_TOO_LARGE when together they do not fit raw_text. */
+dd_status df_command_line_parse_args(df_command_line* cl, dd_view_string args);
 
 /* Formats the restart flags (" -no-gpu -no-indexing -new-window") into out and returns a view. */
 dd_string df_command_line_format_restart(const df_command_line* cl, dd_slice_u8 out);

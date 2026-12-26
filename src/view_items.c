@@ -28,6 +28,7 @@
 #include "df_async.h"
 #include "df_base.h"
 #include "files.h"
+#include "libdesktop/draw/color.h"
 #include "libdesktop/draw/list.h"
 #include "libdesktop/draw/surface.h"
 #include "libdesktop/draw/text.h"
@@ -297,11 +298,11 @@ typedef struct df_items_view_block
 	ui_switch_state media_switch;
 	ui_spacer_state video_pair_space;
 	ui_viewer_state media_viewer;
-	ui_video_state media_video;
+	ui_picture_state media_video;
 	ui_canvas_state media_collage;
 	ui_canvas_state media_monitor;
 	ui_box_state media_c64_panel;
-	ui_framebuffer_state media_c64_frame;
+	ui_picture_state media_c64_frame;
 	ui_canvas_state media_c64_controls;
 
 	ui_box_state selection_panel;
@@ -309,9 +310,8 @@ typedef struct df_items_view_block
 	ui_button_state video_play_pause;
 	ui_button_state video_options;
 	ui_label_state video_elapsed;
-	char video_elapsed_buf[24];
 	ui_label_state video_duration;
-	char video_duration_buf[24];
+	df_media_clocks clocks;
 	ui_slider_state video_scrubber;
 
 	ui_label_state selection_form_title;
@@ -359,7 +359,7 @@ typedef struct df_items_view_block
 	ui_box_state verbose_panel;
 	ui_label_state verbose_title;
 	ui_button_state verbose_copy;
-	ui_tree_state verbose_tree;
+	ui_list_state verbose_tree;
 	ui_button_state verbose_toggle;
 	char verbose_toggle_buf[128];
 
@@ -480,6 +480,7 @@ typedef struct df_items_view_state
 	{.kind = UI_COLUMN,                                                                                                \
 	 .children = 2,                                                                                                    \
 	 .id = ID_DESC_ROW + (n),                                                                                          \
+	 .gap = DF_GAP_NOTE,                                                                                               \
 	 .flags = UI_HIDDEN,                                                                                               \
 	 .state = (uint32_t)offsetof(df_items_view_block, desc_rows[n].row)},                                              \
 		{.kind = UI_ROW, .children = 1},                                                                               \
@@ -517,7 +518,7 @@ static const ui_def items_def[] =
       .style = UI_SCROLL_VERTICAL,
       .flags = UI_SCROLL_SPLIT_RAIL,
       .state = offsetof(df_items_view_block, media_scroll)},
-     {.kind = UI_COLUMN, .children = 6, .pad = 8, .gap = 8, .align = UI_JUSTIFY_CENTRE},
+     {.kind = UI_COLUMN, .children = 6, .pad = 8, .gap = DF_GAP_CONTROL, .align = UI_JUSTIFY_CENTRE},
 
      {.kind = UI_SWITCH,
       .children = 5,
@@ -540,7 +541,10 @@ static const ui_def items_def[] =
       .style = UI_VIEWER_CLICK_ZOOM | UI_VIEWER_WHEEL_PASS,
       .flags = UI_FOCUSABLE,
       .state = offsetof(df_items_view_block, media_viewer)},
-     {.kind = UI_VIDEO, .id = ID_MEDIA_VIDEO, .state = offsetof(df_items_view_block, media_video)},
+     {.kind = UI_PICTURE,
+      .id = ID_MEDIA_VIDEO,
+      .style = UI_PICTURE_VIDEO,
+      .state = offsetof(df_items_view_block, media_video)},
      {.kind = UI_CANVAS,
       .id = ID_MEDIA_COLLAGE,
       .min_height = 120,
@@ -553,14 +557,11 @@ static const ui_def items_def[] =
      {.kind = UI_COLUMN,
       .children = 2,
       .id = ID_MEDIA_C64_PANEL,
-      .gap = 4,
+      .gap = DF_GAP_COMPACT,
       .grow = 1,
       .flags = UI_HIDDEN | UI_SCROLL_FIT,
       .state = offsetof(df_items_view_block, media_c64_panel)},
-     {.kind = UI_FRAMEBUFFER,
-      .id = ID_MEDIA_C64_FRAME,
-      .grow = 1,
-      .state = offsetof(df_items_view_block, media_c64_frame)},
+     {.kind = UI_PICTURE, .id = ID_MEDIA_C64_FRAME, .grow = 1, .state = offsetof(df_items_view_block, media_c64_frame)},
      {.kind = UI_CANVAS,
       .id = ID_MEDIA_C64_CONTROLS,
       .height = 36,
@@ -572,7 +573,7 @@ static const ui_def items_def[] =
       .children = 7,
       .id = ID_SELECTION_PANEL,
       .pad = 8,
-      .gap = 4,
+      .gap = DF_GAP_CONTROL,
       .flags = UI_PANEL | UI_HIDDEN,
       .state = offsetof(df_items_view_block, selection_panel)},
      {.kind = UI_ROW,
@@ -591,8 +592,8 @@ static const ui_def items_def[] =
       .id = ID_VIDEO_ELAPSED,
       .style = UI_TEXT_SMALL,
       .state = offsetof(df_items_view_block, video_elapsed),
-      .buffer = offsetof(df_items_view_block, video_elapsed_buf),
-      .capacity = sizeof(((df_items_view_block*)0)->video_elapsed_buf)},
+      .buffer = offsetof(df_items_view_block, clocks.elapsed),
+      .capacity = sizeof(((df_items_view_block*)0)->clocks.elapsed)},
      {.kind = UI_SLIDER,
       .id = ID_VIDEO_SCRUBBER,
       .style = UI_SLIDER_TIMELINE,
@@ -606,8 +607,8 @@ static const ui_def items_def[] =
       .id = ID_VIDEO_DURATION,
       .style = UI_TEXT_SMALL,
       .state = offsetof(df_items_view_block, video_duration),
-      .buffer = offsetof(df_items_view_block, video_duration_buf),
-      .capacity = sizeof(((df_items_view_block*)0)->video_duration_buf)},
+      .buffer = offsetof(df_items_view_block, clocks.duration),
+      .capacity = sizeof(((df_items_view_block*)0)->clocks.duration)},
      {.kind = UI_BUTTON,
       .id = ID_VIDEO_OPTIONS,
       .label = DF_T_COMMAND_PLAYBACK_MENU,
@@ -765,7 +766,7 @@ static const ui_def items_def[] =
       .children = 1 + DF_DESC_FIELDS,
       .id = ID_DESC_SECTION,
       .pad = 12,
-      .gap = 4,
+      .gap = DF_GAP_CONTROL,
       .flags = UI_PANEL | UI_HIDDEN,
       .state = offsetof(df_items_view_block, desc_section)},
      {.kind = UI_ROW, .children = 4, .gap = 4, .align = UI_ALIGN_CENTRE},
@@ -809,14 +810,14 @@ static const ui_def items_def[] =
      {.kind = UI_COLUMN,
       .children = 2,
       .id = ID_VERBOSE_SECTION,
-      .gap = 6,
+      .gap = DF_GAP_CONTROL,
       .flags = UI_HIDDEN | UI_SCROLL_DETAIL,
       .state = offsetof(df_items_view_block, verbose_section)},
      {.kind = UI_COLUMN,
       .children = 2,
       .id = ID_VERBOSE_PANEL,
       .pad = 8,
-      .gap = 4,
+      .gap = DF_GAP_CONTROL,
       .flags = UI_PANEL | UI_HIDDEN,
       .state = offsetof(df_items_view_block, verbose_panel)},
      {.kind = UI_ROW, .children = 2, .gap = 4, .align = UI_ALIGN_CENTRE},
@@ -833,8 +834,9 @@ static const ui_def items_def[] =
       .icon = DF_ICON_EDIT_COPY,
       .flags = UI_TOOLTIP | UI_BUTTON_ICON_ONLY,
       .state = offsetof(df_items_view_block, verbose_copy)},
-     {.kind = UI_TREE,
+     {.kind = UI_LIST,
       .id = ID_VERBOSE_TREE,
+      .style = UI_LIST_TREE,
       .flags = UI_SCROLL_CONTENT | UI_WRAP,
       .state = offsetof(df_items_view_block, verbose_tree)},
      {.kind = UI_ROW, .children = 1, .align = UI_JUSTIFY_CENTRE},
@@ -897,15 +899,17 @@ static const ui_def items_def[] =
       .pad_y = 4,
       .gap = 8,
       .align = UI_ALIGN_CENTRE | UI_JUSTIFY_CENTRE,
-      .flags = UI_HIDDEN,
+      .flags = UI_HIDDEN | UI_WRAP,
       .state = offsetof(df_items_view_block, related_row)},
      {.kind = UI_LABEL,
       .id = ID_RELATED_TEXT,
+      .flags = UI_WRAP,
       .state = offsetof(df_items_view_block, related_text),
       .buffer = offsetof(df_items_view_block, related_text_buf),
       .capacity = sizeof(((df_items_view_block*)0)->related_text_buf)},
      {.kind = UI_LABEL,
       .id = ID_RELATED_PRESENCE,
+      .flags = UI_WRAP,
       .style = UI_TEXT_MUTED,
       .state = offsetof(df_items_view_block, related_presence),
       .buffer = offsetof(df_items_view_block, related_presence_buf),
@@ -959,7 +963,7 @@ static const ui_def items_def[] =
       .children = 5,
       .id = ID_FOOTER_COL,
       .pad = 8,
-      .gap = 8,
+      .gap = DF_GAP_CONTROL,
       .align = UI_ALIGN_CENTRE,
       .flags = UI_HIDDEN,
       .state = offsetof(df_items_view_block, footer_col)},
@@ -3083,11 +3087,25 @@ static void set_gallery_detail_band(df_gallery_detail_band* band, uint64_t group
 	}
 }
 
+static float gallery_zoom(void)
+{
+	/* The 100-DIP tile template makes zoom the nominal row height, including the gallery's padding. */
+	return (float)df_settings_item_scale_dimension(df_setting()) + 4.0f;
+}
+
+void df_view_items_sync_thumbnail_size(void)
+{
+	const float zoom = gallery_zoom();
+	if (state.block.tiles.zoom != zoom)
+	{
+		state.block.tiles.zoom = zoom;
+		ui_update(&state.block.view, ID_ITEMS_TILES);
+	}
+}
+
 static void bind_gallery_listing(df_view_state* s)
 {
-	const int32_t dim = df_settings_item_scale_dimension(df_setting());
-	/* The 100-DIP tile template makes zoom the nominal row height, including the gallery's padding. */
-	state.block.tiles.zoom = (float)dim + 4.0f;
+	state.block.tiles.zoom = gallery_zoom();
 	state.block.tiles.minimap = UI_TILES_MINIMAP_ADAPTIVE;
 
 	ui_binding b = {.fields = items_fields,
@@ -3139,6 +3157,37 @@ static uint32_t gallery_color(const df_item* item)
 		return UINT32_C(0xFFFF9FD2);
 	}
 	return UINT32_C(0xFFCCCCCC);
+}
+
+static void highlight_large_files(const df_listing* listing, const df_item_group* group)
+{
+	uint64_t smallest = UINT64_MAX;
+	uint64_t largest = 0;
+	const size_t end = (size_t)group->first + group->count;
+	for (size_t i = group->first; i < end; ++i)
+	{
+		const df_item* item = df_listing_at_order(listing, i);
+		if (item != NULL && !df_item_is_folder(item))
+		{
+			smallest = item->size < smallest ? item->size : smallest;
+			largest = item->size > largest ? item->size : largest;
+		}
+	}
+	if (smallest >= largest)
+	{
+		return;
+	}
+	const draw_color yellow = draw_color_rgba8(255, 230, 64, 255);
+	for (size_t i = group->first; i < end; ++i)
+	{
+		df_item* item = df_listing_at_order(listing, i);
+		if (item != NULL && !df_item_is_folder(item) && item->size > smallest)
+		{
+			const float rank = (float)((double)(item->size - smallest) / (double)(largest - smallest));
+			const draw_color base = draw_color_from_color32(item->gallery_color);
+			item->gallery_color = draw_color_to_color32(draw_color_lerp(base, yellow, 0.7f * rank));
+		}
+	}
 }
 
 static void rebuild_sections_and_bind(df_view_state* s)
@@ -3232,6 +3281,13 @@ static void rebuild_sections_and_bind(df_view_state* s)
 		{
 			item->layout_width = 0;
 			item->layout_height = 0;
+		}
+	}
+	if (df_setting()->highlight_large_items)
+	{
+		for (size_t i = 0; i < group_count; ++i)
+		{
+			highlight_large_files(&s->listing, df_array_at(&s->listing.groups, i));
 		}
 	}
 	bind_gallery_listing(s);
@@ -3361,11 +3417,11 @@ static uint32_t gallery_minimap_tooltip(df_view_state* s, const ui_view* view, u
 
 /* ---- Reading line, notice, places row, and footer ------------------------------------------------------------ */
 
-static void paint_collection_notice(const ui_paint_event* p)
+static void paint_collection_notice(const ui_paint_event* p, bool first_read)
 {
 	/* Tint the current ground rather than replacing it, leaving the label in the theme's normal text colour. */
 	draw_list_fill_rounded_rect(p->rec, p->pixels, (int32_t)lroundf(6.0f * p->scale),
-	                            draw_color_rgba8(45, 120, 199, 56));
+	                            draw_color_rgba8(45, 120, 199, first_read ? 32 : 56));
 }
 
 static bool update_reading_line(df_index_state* index)
@@ -3976,7 +4032,7 @@ void df_zoom_nav_paint(df_zoom_nav* nav, const ui_paint_event* p, ui_viewer_stat
 	                         px.height / scale};
 
 	const draw_texture_ref tex = df_texture_state_zoom_texture(d->selected_texture1, s->textures, (ld_size){0, 0});
-	const dd_image_view* iv = tex.generation != 0 ? draw_textures_get(s->textures, tex) : NULL;
+	const dd_image_view* iv = tex.generation != 0 ? draw_textures_info(s->textures, tex) : NULL;
 
 	const bool projected = !nav->other_screen && !nav->inspect && df_display_state_is_panorama_projected(d, s);
 	int32_t percent = 0;
@@ -5152,11 +5208,73 @@ static bool fit_items_monitor(void)
 	return true;
 }
 
-static void set_video_times(double elapsed, double duration)
+void df_media_update_timeline(const df_view_state* s, ui_view* view, df_media_clocks* clocks, uint32_t elapsed_id,
+                              uint32_t duration_id, uint32_t scrubber_id)
 {
+	const df_display_state* d = s->display;
+	double tracks[2] = {0};
+	if (d->is_compare_video)
+	{
+		df_display_state_compare_video_durations(d, s, tracks);
+	}
+	const double length = d->is_compare_video ? fmax(tracks[0], tracks[1]) : df_display_playback_duration(d);
+	const double elapsed = d->is_compare_video ? length * d->compare_video_pos / 1000.0 : df_display_playback_pos(d);
+	if (clocks->elapsed[0] == '\0' || clocks->elapsed_seconds != (int32_t)elapsed)
+	{
+		clocks->elapsed_seconds = (int32_t)elapsed;
+		(void)df_format_duration(clocks->elapsed_seconds, dd_slice_of(clocks->elapsed, sizeof clocks->elapsed));
+		ui_update(view, elapsed_id);
+	}
+	if (clocks->duration[0] == '\0' || clocks->duration_seconds != (int32_t)length)
+	{
+		clocks->duration_seconds = (int32_t)length;
+		(void)df_format_duration(clocks->duration_seconds, dd_slice_of(clocks->duration, sizeof clocks->duration));
+		ui_update(view, duration_id);
+	}
+
+	ui_slider_state* slider = ui_state(view, scrubber_id);
+	slider->wheel_step = length > 0.0 ? 1000.0 * df_setting()->seek_step / length : 0.0;
+	bool changed = false;
+	for (size_t i = 0; i < 2; ++i)
+	{
+		const float fraction = length > 0.0 ? (float)(tracks[i] / length) : 0.0f;
+		changed = changed || slider->track_fraction[i] != fraction;
+		slider->track_fraction[i] = fraction;
+	}
+	const double value = d->is_compare_video ? (double)d->compare_video_pos
+	                     : length > 0.0      ? df_clamp_f64((elapsed / length) * 1000.0, 0.0, 1000.0)
+	                                         : 0.0;
+	if (!slider->dragging && slider->value != value)
+	{
+		slider->value = value;
+		changed = true;
+	}
+	const bool seekable = d->is_compare_video || df_display_state_can_seek_steps(d);
+	if (((slider->control.flags & UI_DISABLED) == 0) != seekable)
+	{
+		ui_enable(view, scrubber_id, seekable);
+	}
+	else if (changed)
+	{
+		ui_changed(view, scrubber_id, 0);
+	}
+}
+
+void df_view_items_update_playback(const df_view_state* s)
+{
+	if (state.block.root_switch.shown != 0 || s->display == NULL ||
+	    !(s->display->is_compare_video || df_display_state_can_play_media(s->display)))
+	{
+		return;
+	}
 	df_items_view_block* b = &state.block;
-	(void)df_format_duration((int32_t)elapsed, dd_slice_of(b->video_elapsed_buf, sizeof b->video_elapsed_buf));
-	(void)df_format_duration((int32_t)duration, dd_slice_of(b->video_duration_buf, sizeof b->video_duration_buf));
+	const uint32_t icon = df_display_state_is_playing(s->display) ? DF_ICON_PAUSE : DF_ICON_PLAY;
+	if (b->video_play_pause.icon != icon)
+	{
+		b->video_play_pause.icon = icon;
+		ui_update(&b->view, ID_VIDEO_PLAY_PAUSE);
+	}
+	df_media_update_timeline(s, &b->view, &b->clocks, ID_VIDEO_ELAPSED, ID_VIDEO_DURATION, ID_VIDEO_SCRUBBER);
 }
 
 static void sync_media_pane(df_view_state* s)
@@ -5240,36 +5358,10 @@ static void sync_media_pane(df_view_state* s)
 	ui_update(&state.block.view, ID_MEDIA_SWITCH);
 
 	/* Video transport & scrubber */
-	const df_selection_status_result st = df_view_state_selection_status(s);
 	const bool compare_video = d != NULL && d->is_compare_video;
 	ui_show(&state.block.view, ID_VIDEO_PAIR_SPACE, compare_video);
-	const bool show_transport = d != NULL && (st.can_play_media || compare_video);
-	if (show_transport)
-	{
-		state.block.video_play_pause.icon = st.is_playing ? DF_ICON_PAUSE : DF_ICON_PLAY;
-		const double pos = df_display_playback_pos(d);
-		const double dur = df_display_playback_duration(d);
-		double tracks[2] = {0};
-		if (compare_video)
-		{
-			df_display_state_compare_video_durations(d, s, tracks);
-		}
-		const double length = compare_video ? fmax(tracks[0], tracks[1]) : dur;
-		set_video_times(compare_video ? length * d->compare_video_pos / 1000.0 : pos, length);
-		state.block.video_scrubber.wheel_step = length > 0.0 ? 1000.0 * df_setting()->seek_step / length : 0.0;
-		for (size_t i = 0; i < 2; ++i)
-		{
-			state.block.video_scrubber.track_fraction[i] = length > 0.0 ? (float)(tracks[i] / length) : 0.0f;
-		}
-		if (state.block.video_scrubber.dragging == 0)
-		{
-			state.block.video_scrubber.value = compare_video ? (double)d->compare_video_pos
-			                                   : dur > 0.0   ? df_clamp_f64((pos / dur) * 1000.0, 0.0, 1000.0)
-			                                                 : 0.0;
-		}
-		ui_enable(&state.block.view, ID_VIDEO_SCRUBBER, compare_video || df_display_state_can_seek_steps(d));
-		ui_update(&state.block.view, ID_VIDEO_TRANSPORT);
-	}
+	const bool show_transport = df_display_state_can_play_media(d) || compare_video;
+	df_view_items_update_playback(s);
 	ui_show(&state.block.view, ID_VIDEO_PLAY_PAUSE, !compare_video);
 	ui_show(&state.block.view, ID_VIDEO_OPTIONS, !compare_video);
 	ui_show(&state.block.view, ID_VIDEO_TRANSPORT, show_transport);
@@ -5490,7 +5582,7 @@ void df_view_items_paint_collage(const ui_paint_event* p, df_view_state* s)
 	for (size_t i = 0; i < drawn; ++i)
 	{
 		const draw_texture_ref tex = *(const draw_texture_ref*)df_array_at(&d->textures, i);
-		const dd_image_view* view = tex.generation != 0 && textures != NULL ? draw_textures_get(textures, tex) : NULL;
+		const dd_image_view* view = tex.generation != 0 && textures != NULL ? draw_textures_info(textures, tex) : NULL;
 		if (view == NULL || view->width <= 0 || view->height <= 0)
 		{
 			continue;
@@ -5749,30 +5841,17 @@ static uint32_t items_view_fn(void* app, ui_view* view, const ui_event* e, ui_re
 			{
 				df_zoom_nav_tick(&state.zoom_nav, &state.block.view, ID_ZOOM_VIEWER, &state.block.zoom_viewer, s);
 			}
-			if (s != NULL && s->display != NULL && df_view_state_selection_status(s).is_playing)
+			if (s != NULL && s->display != NULL && df_display_state_is_playing(s->display))
 			{
+				df_view_items_update_playback(s);
 				const uint32_t kind = state.active_monitor_kind;
 				if (kind == DF_MEDIA_PRES_SID || kind == DF_MEDIA_PRES_TRACKER || kind == DF_MEDIA_PRES_AUDIO)
 				{
 					if (state.block.root_switch.shown == 0u && state.block.media_switch.shown == 4u &&
 					    df_media_monitor_advanced(&state.monitor, s->display))
 					{
-						const double pos = df_display_playback_pos(s->display);
-						const double duration = df_display_playback_duration(s->display);
-						set_video_times(pos, duration);
-						if (!state.block.video_scrubber.dragging && duration > 0.0)
-						{
-							state.block.video_scrubber.value = df_clamp_f64(pos * 1000.0 / duration, 0.0, 1000.0);
-						}
 						ui_changed(view, ID_MEDIA_MONITOR, 0);
-						ui_changed(view, ID_VIDEO_ELAPSED, 0);
-						ui_changed(view, ID_VIDEO_DURATION, 0);
-						ui_changed(view, ID_VIDEO_SCRUBBER, 0);
 					}
-				}
-				else
-				{
-					sync_media_pane(s);
 				}
 			}
 			return UI_DONE;
@@ -6311,12 +6390,7 @@ static uint32_t items_view_fn(void* app, ui_view* view, const ui_event* e, ui_re
 			if (s->display->is_compare_video)
 			{
 				df_display_state_load_compare_preview(s->display, s, (int32_t)llround(e->in.number), 1000);
-				double tracks[2];
-				df_display_state_compare_video_durations(s->display, s, tracks);
-				const double duration = fmax(tracks[0], tracks[1]);
-				set_video_times(duration * s->display->compare_video_pos / 1000.0, duration);
-				ui_update(view, ID_VIDEO_ELAPSED);
-				ui_update(view, ID_VIDEO_DURATION);
+				df_view_items_update_playback(s);
 				return UI_DONE;
 			}
 			const double dur = df_display_playback_duration(s->display);
@@ -6334,7 +6408,7 @@ static uint32_t items_view_fn(void* app, ui_view* view, const ui_event* e, ui_re
 	case UI_EV_PAINT:
 		if (e->id == ID_READING_NOTICE_BACKGROUND || e->id == ID_INDEXING_NOTICE_BACKGROUND)
 		{
-			paint_collection_notice(&e->in.paint);
+			paint_collection_notice(&e->in.paint, e->id == ID_READING_NOTICE_BACKGROUND);
 			return UI_DONE;
 		}
 		if (e->id == ID_ZOOM_VIEWER)
@@ -6682,7 +6756,7 @@ void df_view_items_video_frame_changed(const df_display_state* d)
 	{
 		return;
 	}
-	state.block.media_video.frame = df_display_primary_texture(d);
+	state.block.media_video.texture = df_display_primary_texture(d);
 	state.block.media_video.overlay = true;
 	state.block.media_video.size = df_display_primary_size(d);
 	state.block.media_video.pending = df_display_is_pending(d) ? 1u : 0u;

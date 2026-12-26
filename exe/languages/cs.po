@@ -58,8 +58,8 @@ msgstr "Diffractor organizuje fotografie, videa a hudbu tam, kde už jsou. Vyber
 msgid "Diagnostics information was sent to Diffractor HQ."
 msgstr "Diagnostické informace byly odeslány do Diffractor HQ."
 
-msgid "Releases - Diffractor"
-msgstr "Vydání - Diffractor"
+msgid "Release notes"
+msgstr "Poznámky k vydání"
 
 msgid "Workflow Tags"
 msgstr "Štítky pracovního postupu"
@@ -175,12 +175,8 @@ msgstr "&Aktualizovat"
 msgid "Donate"
 msgstr "Darovat"
 
-msgid ""
-"Diffractor can be used for free. If you find it useful, please help the "
-"project by donating."
-msgstr ""
-"Diffractor lze použít zdarma. Pokud to považujete za užitečné, pomozte "
-"projektu darem."
+msgid "Diffractor is free. Donations help fund development."
+msgstr "Diffractor je zdarma. Dary pomáhají financovat vývoj."
 
 msgid "Donate online."
 msgstr "Darujte online."
@@ -419,8 +415,8 @@ msgstr "Zvýraznit velké položky žlutou barvou"
 msgid "Import"
 msgstr "Importovat"
 
-msgid "Keyboard reference"
-msgstr "Přehled klávesových zkratek"
+msgid "Keyboard shortcuts"
+msgstr "Klávesové zkratky"
 
 msgid "Approved"
 msgstr "Schválený"
@@ -1693,11 +1689,11 @@ msgstr "{} má úpravy"
 msgid "Separate each artist with a comma ',' or slash '/'"
 msgstr "Jednotlivé interprety oddělte čárkou „,“ nebo lomítkem „/“"
 
-msgid "Help or more information"
-msgstr "Nápověda nebo další informace"
+msgid "Help and support"
+msgstr "Nápověda a podpora"
 
-msgid "Send anonymous log information to Diffractor HQ."
-msgstr "Odeslat anonymní informace protokolu do Diffractor HQ."
+msgid "Share diagnostic logs with Diffractor HQ."
+msgstr "Sdílet diagnostické protokoly s týmem Diffractoru."
 
 msgid "Tags can be removed by prefixing with a minus: -remove"
 msgstr "Štítky lze odstranit přidáním předpony mínus: -remove"
@@ -3152,11 +3148,11 @@ msgstr[0] "1 položka zde"
 msgstr[1] "{count} položky zde"
 msgstr[2] "{count} položek zde"
 
-msgid "Reading your collection - 1 item so far. Folders open and play now; search, duplicates and the map fill in as it reads."
-msgid_plural "Reading your collection - {count} items so far. Folders open and play now; search, duplicates and the map fill in as it reads."
-msgstr[0] "Čtení sbírky – zatím 1 položka. Složky se už otevírají a přehrávají; hledání, duplikáty a mapa se doplňují během čtení."
-msgstr[1] "Čtení sbírky – zatím {count} položky. Složky se už otevírají a přehrávají; hledání, duplikáty a mapa se doplňují během čtení."
-msgstr[2] "Čtení sbírky – zatím {count} položek. Složky se už otevírají a přehrávají; hledání, duplikáty a mapa se doplňují během čtení."
+msgid "Reading your collection - 1 item so far. You can keep browsing."
+msgid_plural "Reading your collection - {count} items so far. You can keep browsing."
+msgstr[0] "Čtení sbírky – zatím 1 položka. Můžete dál procházet."
+msgstr[1] "Čtení sbírky – zatím {count} položky. Můžete dál procházet."
+msgstr[2] "Čtení sbírky – zatím {count} položek. Můžete dál procházet."
 
 msgid "Set rating to 1 star"
 msgid_plural "Set rating to {count} stars"
@@ -5021,3 +5017,36 @@ msgstr "Nepodařilo se bezpečně vrátit kopii doprovodného souboru. Zkontrolu
 
 msgid "File moved. Could not remove the original sidecar '{}'."
 msgstr "Soubor byl přesunut. Nepodařilo se odebrat původní doprovodný soubor '{}'."
+
+msgid "Search all shortcuts by action or key"
+msgstr "Hledat zkratky podle akce nebo klávesy"
+
+msgid "Search results"
+msgstr "Výsledky hledání"
+
+msgid "No matching shortcuts"
+msgstr "Žádné odpovídající zkratky"
+
+msgid "Copy all shortcuts"
+msgstr "Kopírovat všechny zkratky"
+
+msgid "About"
+msgstr "O aplikaci"
+
+msgid "Version {}  ·  Build {}"
+msgstr "Verze {}  ·  Sestavení {}"
+
+msgid "Diagnostics"
+msgstr "Diagnostika"
+
+msgid "Send logs"
+msgstr "Odeslat protokoly"
+
+msgid "Support Diffractor"
+msgstr "Podpořit Diffractor"
+
+msgid "{count} shortcut"
+msgid_plural "{count} shortcuts"
+msgstr[0] "{count} zkratka"
+msgstr[1] "{count} zkratky"
+msgstr[2] "{count} zkratek"

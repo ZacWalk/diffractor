@@ -1009,6 +1009,76 @@ static void should_auto_colour_against_a_cast(dd_test* t)
 	df_expect_bool_eq(t, true, has_neutral && fabs(neutral.temperature) < 0.01 && fabs(neutral.tint) < 0.01,
 	                  "a neutral picture needs no white balance", __FILE__, __LINE__);
 	df_image_release(neutral_img);
+
+	df_image* const flat = df_image_create(DD_PIXEL_BGRX8, 1, 1);
+	if (flat != NULL)
+	{
+		image_set_pixel(flat, 0, 0, make_rgb(128, 128, 128));
+		df_auto_color_settings flat_settings = {0};
+		const bool measured_flat = df_analyze_auto_color(flat, &flat_settings);
+		df_expect_bool_eq(t, true,
+		                  measured_flat && flat_settings.brightness == 0.0 && flat_settings.contrast == 0.0 &&
+		                      flat_settings.darks == 0.0 && flat_settings.midtones == 0.0 &&
+		                      flat_settings.lights == 0.0 && flat_settings.vibrance == 0.0,
+		                  "a one-pixel flat picture does not invent a tone range", __FILE__, __LINE__);
+		df_image_release(flat);
+	}
+
+	df_image* const saturated = df_image_create(DD_PIXEL_BGRX8, 16, 16);
+	if (saturated != NULL)
+	{
+		for (int32_t y = 0; y < 16; ++y)
+		{
+			for (int32_t x = 0; x < 16; ++x)
+			{
+				image_set_pixel(saturated, x, y, make_rgb(24, 48, 192));
+			}
+		}
+		df_auto_color_settings saturated_settings = {0};
+		const bool measured_saturated = df_analyze_auto_color(saturated, &saturated_settings);
+		df_expect_bool_eq(t, true,
+		                  measured_saturated && fabs(saturated_settings.temperature) < 0.01 &&
+		                      fabs(saturated_settings.tint) < 0.01,
+		                  "an intentional saturated colour is not treated as a neutral cast", __FILE__, __LINE__);
+		df_image_release(saturated);
+	}
+
+	df_image* const dim = df_image_create(DD_PIXEL_BGRX8, 176, 1);
+	if (dim != NULL)
+	{
+		double before_mean = 0.0;
+		for (int32_t x = 0; x < 176; ++x)
+		{
+			const int32_t level = 10 + x * 145 / 175;
+			image_set_pixel(dim, x, 0, make_rgb(level, level, level));
+			before_mean += (double)level;
+		}
+		before_mean /= 176.0;
+
+		df_auto_color_settings dim_settings = {0};
+		const bool measured_dim = df_analyze_auto_color(dim, &dim_settings);
+		draw_grade_set(&fixture_scratch->grade, dim_settings.vibrance, 0.0, dim_settings.darks,
+		               dim_settings.midtones, dim_settings.lights, dim_settings.contrast, dim_settings.brightness,
+		               dim_settings.temperature, dim_settings.tint);
+		df_image* const lifted = df_image_create(dim->pixels.format, dim->pixels.width, dim->pixels.height);
+		const bool graded_dim =
+			measured_dim && lifted != NULL &&
+			draw_grade_apply(&fixture_scratch->grade, df_image_view(dim), lifted->pixels) == DD_OK;
+		double after_mean = 0.0;
+		if (graded_dim)
+		{
+			for (int32_t x = 0; x < 176; ++x)
+			{
+				after_mean += (double)((image_get_pixel(lifted, x, 0) >> 8) & 0xffu);
+			}
+			after_mean /= 176.0;
+		}
+		df_expect_bool_eq(t, true, graded_dim && after_mean > before_mean + 24.0,
+		                  "auto colour lifts an underexposed picture without treating it as a flat cast",
+		                  __FILE__, __LINE__);
+		df_image_release(lifted);
+		df_image_release(dim);
+	}
 	dd_free(t->alloc, fixture_scratch, sizeof *fixture_scratch);
 }
 

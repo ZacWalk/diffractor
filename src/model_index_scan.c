@@ -2127,6 +2127,7 @@ typedef struct df_scan_complete_ui_msg
 	df_index_state* self;
 	df_array completed;     /* df_completed_thumb */
 	df_array updated_items; /* df_updated_item_ref */
+	df_ui_parcel parcel;    /* the delivery that takes the tiles out of loading */
 } df_scan_complete_ui_msg;
 
 static void scan_complete_ui_msg_release(void* block)
@@ -2190,6 +2191,11 @@ static void scan_complete_ui_task(void* block)
 	}
 
 	scan_complete_ui_msg_release(msg);
+}
+
+static void scan_complete_parcel_ui(df_ui_parcel* parcel)
+{
+	scan_complete_ui_task((uint8_t*)parcel - offsetof(df_scan_complete_ui_msg, parcel));
 }
 
 bool df_index_state_scan_requests(df_index_state* self, const df_array* requests, bool refresh_from_file_system,
@@ -2441,8 +2447,8 @@ bool df_index_state_scan_requests(df_index_state* self, const df_array* requests
 			msg->self = self;
 			msg->completed = completed;
 			msg->updated_items = updated_items;
-			/* Refused, the completions are released: the items are not updated here. */
-			(void)df_ui_post_owned(scan_complete_ui_task, msg, scan_complete_ui_msg_release);
+			/* A parcel, never refused: only its delivery takes the tiles out of loading, and nothing asks again. */
+			df_ui_post_parcel(&msg->parcel, scan_complete_parcel_ui);
 		}
 		else
 		{
@@ -3157,14 +3163,14 @@ typedef struct df_complete_visible_ui_payload
 	bool republish;
 } df_complete_visible_ui_payload;
 
-static void complete_visible_ui_task(dd_view_u8 payload)
+typedef struct df_complete_visible_ui_msg
 {
-	if (payload.len != sizeof(df_complete_visible_ui_payload))
-	{
-		return;
-	}
 	df_complete_visible_ui_payload p;
-	memcpy(&p, payload.p, sizeof p);
+	df_ui_parcel parcel; /* the delivery that takes the tile out of loading */
+} df_complete_visible_ui_msg;
+
+static void complete_visible_ui(df_complete_visible_ui_payload p)
+{
 	df_view_state* vs = df_view_state_instance();
 	df_listing* listing = NULL;
 	bool in_test_set = false;
@@ -3207,6 +3213,26 @@ static void complete_visible_ui_task(dd_view_u8 payload)
 	                                                 : DF_VIEW_INVALID_VIEW_REDRAW);
 }
 
+static void complete_visible_ui_task(dd_view_u8 payload)
+{
+	if (payload.len != sizeof(df_complete_visible_ui_payload))
+	{
+		return;
+	}
+	df_complete_visible_ui_payload p;
+	memcpy(&p, payload.p, sizeof p);
+	complete_visible_ui(p);
+}
+
+static void complete_visible_parcel_ui(df_ui_parcel* parcel)
+{
+	df_complete_visible_ui_msg* msg = (df_complete_visible_ui_msg*)((uint8_t*)parcel -
+	                                                                offsetof(df_complete_visible_ui_msg, parcel));
+	const df_complete_visible_ui_payload p = msg->p;
+	dd_free(df_alloc(), msg, sizeof *msg);
+	complete_visible_ui(p);
+}
+
 static void complete_visible_thumbnail(df_index_state* self, const df_item_scan_request* request,
                                        bool metadata_refreshed, bool republish)
 {
@@ -3232,10 +3258,18 @@ static void complete_visible_thumbnail(df_index_state* self, const df_item_scan_
 
 	df_complete_visible_ui_payload p = {self,    request->item_key, request->path, request->thumbnail_generation,
 	                                    regroup, republish};
+	/* Only the UI thread may clear the tile's loading state, so the completion goes as a parcel, never refused. Without
+	   memory for one, a plain post is the fallback: refused too, the tile stays loading until the listing is rebuilt. */
+	df_complete_visible_ui_msg* msg = (df_complete_visible_ui_msg*)dd_alloc(df_alloc(), sizeof *msg);
+	if (msg != NULL)
+	{
+		msg->p = p;
+		df_ui_post_parcel(&msg->parcel, complete_visible_parcel_ui);
+		return;
+	}
 	const dd_status status = df_ui_post(complete_visible_ui_task, DF_PAYLOAD(p));
 	if (status != DD_OK && !df_app_is_closing())
 	{
-		/* Only the UI thread may clear the tile's loading state: it stays until the listing is rebuilt. */
 		df_log(df_cs("visible thumbnail"), dd_status_name(status));
 	}
 }

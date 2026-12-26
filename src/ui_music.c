@@ -191,7 +191,7 @@ void df_music_visualizer_init(df_music_visualizer_state* s, struct df_display_st
                               bool other_screen)
 {
 	memset(s, 0, sizeof *s);
-	s->canvas.wants = UI_CANVAS_POINTER | UI_CANVAS_STEP | UI_CANVAS_SNAPSHOT;
+	s->canvas.wants = UI_CANVAS_POINTER | UI_CANVAS_SNAPSHOT;
 	s->canvas.cursor = UI_CURSOR_LINK;
 	s->display = display;
 	s->fullscreen = fullscreen;
@@ -230,23 +230,21 @@ void df_music_visualizer_paint(df_music_visualizer_state* s, const ui_paint_even
 	df_monitor_colors colors;
 	df_monitor_colors_resolve(df_ui_app() != NULL ? df_ui_app()->theme : NULL, &colors);
 
-	const ld_rect panel = p->pixels;
 	const float scale = p->scale > 0.0f ? p->scale : 1.0f;
-	df_monitor_draw_panel(p, panel, &colors, 1.0f);
-
 	const int32_t pad = df_px((double)DF_MONITOR_PANEL_PADDING, (double)scale);
-	const ld_rect inner = df_music_visualizer_band(
-		(ld_rect){panel.left + pad, panel.top + pad, panel.right - pad, panel.bottom - pad});
+	const ld_rect inner = df_music_visualizer_band(ld_rect_inflate(p->pixels, (ld_size){-pad, -pad}));
 	if (inner.right <= inner.left || inner.bottom <= inner.top)
 	{
 		return;
 	}
 
+	const ld_rect panel = s->fullscreen ? ld_rect_inflate(inner, (ld_size){pad, pad}) : p->pixels;
+	df_monitor_draw_panel(p, panel, &colors, 1.0f);
 	draw_list_clip_push(p->rec, panel);
 
-	if (s->display != NULL)
+	if (s->display != NULL && (!s->sampled || !df_display_state_is_playing_media(s->display)))
 	{
-		df_display_state_update_for_present(s->display, df_view_state_instance(), p->now);
+		(void)df_music_visualizer_step(s, p->now);
 	}
 
 	/* Resting centre line so a paused file's panel is not empty. */
@@ -258,8 +256,6 @@ void df_music_visualizer_paint(df_music_visualizer_state* s, const ui_paint_even
 	/* 32-bar stereo spectrum matching C++ audio_spectrum. */
 	if (s->display != NULL)
 	{
-		const df_av_visualizer_frame frame = s->other_screen ? s->display->other_audio_vis_frame
-		                                                     : s->display->audio_vis_frame;
 		const int32_t band_w = inner.right - inner.left;
 		const int32_t half_h = (inner.bottom - inner.top - line_h) / 2;
 
@@ -276,16 +272,21 @@ void df_music_visualizer_paint(df_music_visualizer_state* s, const ui_paint_even
 			for (int32_t i = 0; i < count; ++i)
 			{
 				const int32_t x = start_x + i * (bar_w + gap);
-				const float lv = df_music_visualizer_level(frame.data[0][i], i);
-				const float rv = df_music_visualizer_level(frame.data[1][i], i);
+				const float lv = df_music_visualizer_level(s->spectrum.data[0][i], i);
+				const float rv = df_music_visualizer_level(s->spectrum.data[1][i], i);
 				const int32_t lh = (int32_t)lroundf(lv * (float)half_h);
 				const int32_t rh = (int32_t)lroundf(rv * (float)half_h);
+				if (lh == 0 && rh == 0)
+				{
+					continue;
+				}
 				const float energy = lv + rv;
 				const float phase = (0.25f + (float)i * 0.003f + energy * 0.04f) * 12.5663706f;
 				const float red = 0.5f + 0.5f * cosf(phase);
 				const draw_color ink = {red, 0.5f + 0.5f * sinf(phase), 1.0f - red,
 				                        fminf(1.0f, fmaxf(0.4f, 0.25f + energy * 0.5f))};
 
+				ui_canvas_part(p, (uint64_t)i + 1, (ld_rect){x, middle - lh, x + bar_w, middle + line_h + rh});
 				if (lh > 0)
 				{
 					const ld_rect top_bar = {x, middle - lh, x + bar_w, middle};
@@ -300,6 +301,7 @@ void df_music_visualizer_paint(df_music_visualizer_state* s, const ui_paint_even
 		}
 	}
 
+	ui_canvas_part(p, 0, (ld_rect){0});
 	draw_list_clip_pop(p->rec);
 }
 
@@ -322,25 +324,27 @@ uint32_t df_music_visualizer_pointer(df_music_visualizer_state* s, ui_view* view
 	return UI_DEFAULT;
 }
 
-uint32_t df_music_visualizer_step(df_music_visualizer_state* s, ui_view* view, const ui_step* step)
+bool df_music_visualizer_step(df_music_visualizer_state* s, double now)
 {
-	if (s == NULL || view == NULL || step == NULL || s->display == NULL)
+	if (s == NULL || s->display == NULL)
 	{
-		return UI_DEFAULT;
+		return false;
 	}
 
-	df_av_visualizer_frame* frame = s->other_screen ? &s->display->other_audio_vis_frame : &s->display->audio_vis_frame;
-	if (s->display->session != NULL && df_av_session_visualizer_step(s->display->session, step->now, frame))
+	/* Each screen compares its own last sample, not the one another screen just advanced. */
+	if (s->display->session != NULL)
 	{
-		s->last_step_time = step->now;
-		if (s->canvas.control.row != 0)
-		{
-			s->canvas.updates += 1;
-			ui_update(view, s->canvas.control.row);
-		}
-		return UI_DONE;
+		(void)df_display_state_update_for_present(s->display, df_view_state_instance(), now);
 	}
-	return UI_DEFAULT;
+	const df_av_visualizer_frame* frame = s->other_screen ? &s->display->other_audio_vis_frame
+	                                                      : &s->display->audio_vis_frame;
+	s->sampled = true;
+	if (memcmp(frame->data, s->spectrum.data, sizeof frame->data) == 0)
+	{
+		return false;
+	}
+	s->spectrum = *frame;
+	return true;
 }
 
 uint32_t df_music_visualizer_snapshot(const df_music_visualizer_state* s, ui_reply* reply)

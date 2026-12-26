@@ -58,8 +58,8 @@ msgstr "Diffractor fotoğraflarınızı, videolarınızı ve müziğinizi bulund
 msgid "Diagnostics information was sent to Diffractor HQ."
 msgstr "Tanılama bilgileri Diffractor HQ'ya gönderildi."
 
-msgid "Releases - Diffractor"
-msgstr "Sürümler - Diffractor"
+msgid "Release notes"
+msgstr "Sürüm notları"
 
 msgid "Workflow Tags"
 msgstr "İş Akışı Etiketleri"
@@ -163,8 +163,8 @@ msgstr "&Güncelle"
 msgid "Donate"
 msgstr "Bağış yap"
 
-msgid "Diffractor can be used for free. If you find it useful, please help the project by donating."
-msgstr "Diffractor ücretsiz olarak kullanılabilir. Yararlı buluyorsanız lütfen bağış yaparak projeye yardımcı olun."
+msgid "Diffractor is free. Donations help fund development."
+msgstr "Diffractor ücretsizdir. Bağışlar geliştirme çalışmalarını destekler."
 
 msgid "Donate online."
 msgstr "Çevrimiçi bağış yapın."
@@ -397,8 +397,8 @@ msgstr "Büyük öğeleri sarı renkle vurgulayın"
 msgid "Import"
 msgstr "İçe aktar"
 
-msgid "Keyboard reference"
-msgstr "Klavye referansı"
+msgid "Keyboard shortcuts"
+msgstr "Klavye kısayolları"
 
 msgid "Approved"
 msgstr "Onaylandı"
@@ -1657,11 +1657,11 @@ msgstr "{}'da değişiklikler var"
 msgid "Separate each artist with a comma ',' or slash '/'"
 msgstr "Her sanatçıyı virgül ',' veya eğik çizgi '/' ile ayırın"
 
-msgid "Help or more information"
-msgstr "Yardım veya daha fazla bilgi"
+msgid "Help and support"
+msgstr "Yardım ve destek"
 
-msgid "Send anonymous log information to Diffractor HQ."
-msgstr "Anonim günlük bilgilerini Diffractor HQ adresine gönderin."
+msgid "Share diagnostic logs with Diffractor HQ."
+msgstr "Tanılama günlüklerini Diffractor ekibiyle paylaşın."
 
 msgid "Tags can be removed by prefixing with a minus: -remove"
 msgstr "Etiketler bir eksi öneki eklenerek kaldırılabilir: -remove"
@@ -3066,10 +3066,10 @@ msgid_plural "{count} items here"
 msgstr[0] "burada 1 öğe"
 msgstr[1] "burada {count} öğe"
 
-msgid "Reading your collection - 1 item so far. Folders open and play now; search, duplicates and the map fill in as it reads."
-msgid_plural "Reading your collection - {count} items so far. Folders open and play now; search, duplicates and the map fill in as it reads."
-msgstr[0] "Koleksiyonunuz okunuyor - şimdiye kadar 1 öğe. Klasörler şimdiden açılıp oynatılabilir; arama, kopyalar ve harita okundukça dolar."
-msgstr[1] "Koleksiyonunuz okunuyor - şimdiye kadar {count} öğe. Klasörler şimdiden açılıp oynatılabilir; arama, kopyalar ve harita okundukça dolar."
+msgid "Reading your collection - 1 item so far. You can keep browsing."
+msgid_plural "Reading your collection - {count} items so far. You can keep browsing."
+msgstr[0] "Koleksiyonunuz okunuyor - şimdiye kadar 1 öğe. Gezinmeye devam edebilirsiniz."
+msgstr[1] "Koleksiyonunuz okunuyor - şimdiye kadar {count} öğe. Gezinmeye devam edebilirsiniz."
 
 msgid "Set rating to 1 star"
 msgid_plural "Set rating to {count} stars"
@@ -4850,3 +4850,35 @@ msgstr "Yardımcı dosyanın kopyalanması güvenli şekilde geri alınamadı. '
 
 msgid "File moved. Could not remove the original sidecar '{}'."
 msgstr "Dosya taşındı. Orijinal yardımcı dosya '{}' kaldırılamadı."
+
+msgid "Search all shortcuts by action or key"
+msgstr "Tüm kısayolları eyleme veya tuşa göre ara"
+
+msgid "Search results"
+msgstr "Arama sonuçları"
+
+msgid "No matching shortcuts"
+msgstr "Eşleşen kısayol yok"
+
+msgid "Copy all shortcuts"
+msgstr "Tüm kısayolları kopyala"
+
+msgid "About"
+msgstr "Hakkında"
+
+msgid "Version {}  ·  Build {}"
+msgstr "Sürüm {}  ·  Derleme {}"
+
+msgid "Diagnostics"
+msgstr "Tanılama"
+
+msgid "Send logs"
+msgstr "Günlükleri gönder"
+
+msgid "Support Diffractor"
+msgstr "Diffractor’ı destekle"
+
+msgid "{count} shortcut"
+msgid_plural "{count} shortcuts"
+msgstr[0] "{count} kısayol"
+msgstr[1] "{count} kısayol"

@@ -5,10 +5,9 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-// Purpose: The application's Windows side of media: FFmpeg's D3D11VA hardware decoding, the one decoder
-// whose pictures the renderer can present, whether the driver decodes a stream, and the decode device -
-// the render device itself where it carries the video interfaces, else one made on the GPU the renderer
-// draws with.
+// Purpose: The application's Windows side of media: FFmpeg's D3D11VA hardware decoding, whether the driver
+// decodes a stream, the decode device - one of its own on the GPU the renderer draws with - and the copy of
+// its pictures into memory.
 
 #include "av_format.h"
 #include "libdesktop/platform/system.h"
@@ -26,9 +25,8 @@
 #include <stdio.h>
 #include <string.h>
 
-/* The one hardware decoder the renderer can present from. Frames must arrive as D3D11 array
-   textures for update() to share them with the render device, so any other hwaccel the codec
-   advertises - dxva2 among them - is deliberately not selected. */
+/* The one hardware decoder used. Its pictures arrive as D3D11 array textures, which the download ring copies
+   into memory, so any other hwaccel the codec advertises - dxva2 among them - is deliberately not selected. */
 df_av_hw_decode_target df_av_platform_hw_decode_target(void)
 {
 	df_av_hw_decode_target t;
@@ -207,8 +205,8 @@ bool df_av_platform_hw_device_usable(struct AVBufferRef* device)
 	       hwctx->device->lpVtbl->GetDeviceRemovedReason(hwctx->device) == S_OK;
 }
 
-/* FFmpeg's D3D11VA context around a device, protected the way FFmpeg protects the devices it makes: the
-   decode thread and the UI thread's copy out of its surfaces share it. Null when FFmpeg refuses it. */
+/* FFmpeg's D3D11VA context around a device, protected the way FFmpeg protects the devices it makes. Null when
+   FFmpeg refuses it. */
 static AVBufferRef* wrap_decode_device(ID3D11Device* device)
 {
 	if (device == NULL)
@@ -339,14 +337,12 @@ static IDXGIAdapter1* adapter_of_device(ID3D11Device* device)
 	return adapter1;
 }
 
-/* The render device itself where it carries the video interfaces: its pictures are then copied once, on one
-   device, into the texture the renderer draws. A device of its own costs two copies a frame, through a texture
-   shared between the devices, with a keyed mutex and a flush each time.
-
-   Otherwise a device of its own on the render adapter. Left to itself FFmpeg makes the device on whichever
-   adapter is the default when the first video opens. That need not be the renderer's - docking, or an
-   external display becoming the primary one, moves the default - and the shared-texture bridge cannot cross
-   adapters, so every frame was then downloaded and uploaded again. */
+/* A device of its own on the render adapter, never the render device. Every picture is copied into memory for
+   the renderer to upload, so sharing the render device saves nothing, and its immediate context would queue the
+   decoder behind the UI thread's uploads and presents, which wait for the display's refresh: a 4K60 video then
+   decoded at about 42 frames a second. Left to itself FFmpeg makes the device on whichever adapter is the default
+   when the first video opens, which need not be the renderer's - docking, or an external display becoming the
+   primary one, moves the default. */
 struct AVBufferRef* df_av_platform_create_hw_device(int32_t device_type)
 {
 	if (device_type != (int32_t)AV_HWDEVICE_TYPE_D3D11VA)
@@ -355,21 +351,6 @@ struct AVBufferRef* df_av_platform_create_hw_device(int32_t device_type)
 	}
 
 	ID3D11Device* render_dev = test_render_device_override ? test_render_device : (ID3D11Device*)pf_gpu_device();
-
-	if (render_dev != NULL)
-	{
-		render_dev->lpVtbl->AddRef(render_dev);
-		AVBufferRef* ref = wrap_decode_device(render_dev);
-		if (ref != NULL)
-		{
-			df_log(df_cs("df_av_platform_create_hw_device"), df_cs("hardware decode on the render device"));
-			return ref;
-		}
-
-		df_log(df_cs("df_av_platform_create_hw_device"),
-		       df_cs("the render device has no video interfaces - decoding on a device of its own"));
-	}
-
 	IDXGIAdapter1* adapter = render_dev != NULL ? adapter_of_device(render_dev) : NULL;
 	if (adapter == NULL && test_render_adapter_override)
 	{
@@ -419,26 +400,174 @@ struct AVBufferRef* df_av_platform_create_hw_device(int32_t device_type)
 	return av_hwdevice_ctx_create(&ref, AV_HWDEVICE_TYPE_D3D11VA, NULL, NULL, 0) == 0 ? ref : NULL;
 }
 
-/* FFmpeg's D3D11VA device takes its lock around every use of its pictures, decoding included, and the
-   renderer holds it while it copies one out. */
-void df_av_platform_decode_lock(const struct AVHWFramesContext* frames, df_av_video_picture* picture)
-{
-	if (picture == NULL)
-	{
-		return;
-	}
+/* ---- Download -------------------------------------------------------------------------------------------- */
 
-	const AVD3D11VADeviceContext* hwctx = (frames != NULL && frames->device_ctx != NULL)
+static const AVD3D11VADeviceContext* frame_device(const AVFrame* frame)
+{
+	if (frame == NULL || frame->format != AV_PIX_FMT_D3D11 || frame->hw_frames_ctx == NULL || frame->data[0] == NULL)
+	{
+		return NULL;
+	}
+	const AVHWFramesContext* frames = (const AVHWFramesContext*)frame->hw_frames_ctx->data;
+	const AVD3D11VADeviceContext* hwctx = frames->device_ctx != NULL
 	                                          ? (const AVD3D11VADeviceContext*)frames->device_ctx->hwctx
 	                                          : NULL;
-	if (hwctx == NULL)
+	return hwctx != NULL && hwctx->device != NULL && hwctx->device_context != NULL ? hwctx : NULL;
+}
+
+void df_av_platform_download_release(df_av_hw_download* download)
+{
+	if (download == NULL)
+	{
+		return;
+	}
+	for (int32_t i = 0; i < DF_AV_HW_DOWNLOAD_RING; ++i)
+	{
+		ID3D11Texture2D* staging = (ID3D11Texture2D*)download->staging[i];
+		if (staging != NULL)
+		{
+			staging->lpVtbl->Release(staging);
+		}
+	}
+	memset(download, 0, sizeof *download);
+}
+
+/* Staging pictures the size and format of the decoder's, made again only when those change. */
+static bool ensure_staging(df_av_hw_download* download, ID3D11Device* device, const D3D11_TEXTURE2D_DESC* source)
+{
+	if (download->device == device && download->format == (uint32_t)source->Format &&
+	    download->width == source->Width && download->height == source->Height)
+	{
+		return true;
+	}
+
+	df_av_platform_download_release(download);
+
+	D3D11_TEXTURE2D_DESC desc;
+	memset(&desc, 0, sizeof desc);
+	desc.Width = source->Width;
+	desc.Height = source->Height;
+	desc.MipLevels = 1;
+	desc.ArraySize = 1;
+	desc.Format = source->Format;
+	desc.SampleDesc.Count = 1;
+	desc.Usage = D3D11_USAGE_STAGING;
+	desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+
+	for (int32_t i = 0; i < DF_AV_HW_DOWNLOAD_RING; ++i)
+	{
+		ID3D11Texture2D* staging = NULL;
+		if (FAILED(device->lpVtbl->CreateTexture2D(device, &desc, NULL, &staging)) || staging == NULL)
+		{
+			df_av_platform_download_release(download);
+			return false;
+		}
+		download->staging[i] = staging;
+	}
+
+	download->device = device;
+	download->format = (uint32_t)source->Format;
+	download->width = source->Width;
+	download->height = source->Height;
+	download->next = 0;
+	return true;
+}
+
+int32_t df_av_platform_download_queue(df_av_hw_download* download, const struct AVFrame* frame)
+{
+	const AVD3D11VADeviceContext* hwctx = frame_device(frame);
+	if (download == NULL || hwctx == NULL)
+	{
+		return -1;
+	}
+
+	ID3D11Texture2D* source = (ID3D11Texture2D*)frame->data[0];
+	const UINT index = (UINT)(intptr_t)frame->data[1];
+	D3D11_TEXTURE2D_DESC desc;
+	memset(&desc, 0, sizeof desc);
+	source->lpVtbl->GetDesc(source, &desc);
+
+	if ((desc.Format != DXGI_FORMAT_NV12 && desc.Format != DXGI_FORMAT_P010) ||
+	    !ensure_staging(download, hwctx->device, &desc))
+	{
+		return -1;
+	}
+
+	const int32_t slot = download->next;
+	download->next = (slot + 1) % DF_AV_HW_DOWNLOAD_RING;
+
+	/* Flushed, so the copy is under way by the time its slot is read. */
+	ID3D11DeviceContext* context = hwctx->device_context;
+	hwctx->lock(hwctx->lock_ctx);
+	context->lpVtbl->CopySubresourceRegion(context, (ID3D11Resource*)download->staging[slot], 0, 0, 0, 0,
+	                                       (ID3D11Resource*)source, index, NULL);
+	context->lpVtbl->Flush(context);
+	hwctx->unlock(hwctx->lock_ctx);
+	return slot;
+}
+
+bool df_av_platform_download_map(df_av_hw_download* download, int32_t slot, const struct AVFrame* frame,
+                                 struct AVFrame* view)
+{
+	const AVD3D11VADeviceContext* hwctx = frame_device(frame);
+	if (download == NULL || view == NULL || hwctx == NULL || slot < 0 || slot >= DF_AV_HW_DOWNLOAD_RING ||
+	    download->staging[slot] == NULL || download->device != hwctx->device)
+	{
+		return false;
+	}
+
+	ID3D11DeviceContext* context = hwctx->device_context;
+	ID3D11Resource* staging = (ID3D11Resource*)download->staging[slot];
+	D3D11_MAPPED_SUBRESOURCE mapped;
+	memset(&mapped, 0, sizeof mapped);
+
+	/* Normally finished a picture ago. When the GPU is behind, the wait is the one FFmpeg's transfer has
+	   every time. */
+	hwctx->lock(hwctx->lock_ctx);
+	HRESULT hr = context->lpVtbl->Map(context, staging, 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &mapped);
+	if (hr == DXGI_ERROR_WAS_STILL_DRAWING)
+	{
+		hr = context->lpVtbl->Map(context, staging, 0, D3D11_MAP_READ, 0, &mapped);
+	}
+	hwctx->unlock(hwctx->lock_ctx);
+
+	if (FAILED(hr) || mapped.pData == NULL)
+	{
+		return false;
+	}
+
+	const AVHWFramesContext* frames = (const AVHWFramesContext*)frame->hw_frames_ctx->data;
+	av_frame_unref(view);
+	view->format = frames->sw_format;
+	view->width = frame->width;
+	view->height = frame->height;
+	view->data[0] = (uint8_t*)mapped.pData;
+	view->linesize[0] = (int)mapped.RowPitch;
+	view->data[1] = (uint8_t*)mapped.pData + (size_t)mapped.RowPitch * download->height;
+	view->linesize[1] = (int)mapped.RowPitch;
+
+	if (av_frame_copy_props(view, frame) < 0)
+	{
+		df_av_platform_download_unmap(download, slot, frame);
+		av_frame_unref(view);
+		return false;
+	}
+	return true;
+}
+
+void df_av_platform_download_unmap(df_av_hw_download* download, int32_t slot, const struct AVFrame* frame)
+{
+	const AVD3D11VADeviceContext* hwctx = frame_device(frame);
+	if (download == NULL || hwctx == NULL || slot < 0 || slot >= DF_AV_HW_DOWNLOAD_RING ||
+	    download->staging[slot] == NULL)
 	{
 		return;
 	}
 
-	picture->lock = hwctx->lock;
-	picture->unlock = hwctx->unlock;
-	picture->lock_ctx = hwctx->lock_ctx;
+	ID3D11DeviceContext* context = hwctx->device_context;
+	hwctx->lock(hwctx->lock_ctx);
+	context->lpVtbl->Unmap(context, (ID3D11Resource*)download->staging[slot], 0);
+	hwctx->unlock(hwctx->lock_ctx);
 }
 
 #endif

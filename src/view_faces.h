@@ -213,12 +213,14 @@ typedef struct df_face_row
 	dd_string surname; /* interned; empty if alone */
 	df_faces_shown face;
 	df_faces_shown previews[3];
+	dd_string preview_keys[3]; /* interned crop keys, in paint order */
 	uint32_t preview_count;
 	df_array overview_people; /* int32_t indices into overview->people */
 	df_array file_people;     /* int32_t indices into model->people */
 	uint32_t book_person;
-	uint32_t icon;    /* DF_ICON_* for UI_USE_ICON */
-	uint8_t depth;    /* 0 for top-level/surname, 1 for grouped under surname */
+	uint32_t icon; /* DF_ICON_* for UI_USE_ICON */
+	uint8_t depth; /* 0 for top-level/surname, 1 for grouped under surname */
+	uint8_t template_index;
 	uint8_t ui_state; /* UI_ITEM_* owned by UI_LIST */
 	bool has_children;
 } df_face_row;

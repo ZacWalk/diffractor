@@ -2621,10 +2621,7 @@ static void should_lay_out_the_sid_monitor(dd_test* t)
 	                  "the filter's badges wrap only when narrow", __FILE__, __LINE__);
 
 	fixture_scratch->many = df_sid_layout_monitor((ld_rect){0, 0, 600, 0}, 1.0, 200, tc, code_font, 4, 0, true, false);
-	df_expect_size_eq(t, 0, fixture_scratch->many.tune_chip_count, "too many tunes for chips", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true,
-	                  rect_w(fixture_scratch->many.previous_tune) > 0 && rect_w(fixture_scratch->many.next_tune) > 0,
-	                  "are stepped through", __FILE__, __LINE__);
+	DD_EXPECT(t, fixture_scratch->many.tune_chip_count > 1 && fixture_scratch->many.tune_chip_count < 200);
 
 	fixture_scratch->no_registers = df_sid_layout_monitor((ld_rect){0, 0, 1000, 0}, 1.0, 3, tc, code_font, 3, 0, true,
 	                                                      false);
@@ -2721,7 +2718,8 @@ static void should_fit_the_sid_monitor_to_its_space(dd_test* t)
 	df_expect_i32_eq(t, roomy.bottom - 50, whole.panel.bottom, "half below", __FILE__, __LINE__);
 	const ld_rect large = {12, 35, 3012, 2035};
 	const df_sid_monitor_geometry enlarged = df_sid_fit_monitor(large, 1.0, 3, tc, code_font, 0, &scale, true, false);
-	DD_EXPECT(t, enlarged.fits && scale > 1.0 && enlarged.mute[0].top >= enlarged.panel.top);
+	DD_EXPECT(t, enlarged.fits && scale == 1.0 && rect_w(enlarged.panel) == 896);
+	DD_EXPECT_NEAR(t, enlarged.panel.left - large.left, large.right - enlarged.panel.right, 1.0);
 	DD_EXPECT_NEAR(t, enlarged.panel.top - large.top, large.bottom - enlarged.panel.bottom, 1.0);
 
 	int32_t previous_detail = 4;
@@ -4402,7 +4400,7 @@ static void exercise_monitor(dd_test* t, ui_window* w, test_ui_host_ctx* hc, con
 		ui_paint_event sid_paint = paint;
 		if (ops->type == DF_VIEW_TYPE_MEDIA)
 		{
-			sid_paint.pixels = df_media_view_sid_bounds_for_tests();
+			sid_paint.pixels = df_media_view_monitor_bounds_for_tests();
 			DD_EXPECT(t, sid_paint.pixels.bottom > bounds.top && sid_paint.pixels.bottom < bounds.bottom);
 		}
 		df_sid_monitor_paint(&sid, view, &sid_paint);
@@ -4410,8 +4408,19 @@ static void exercise_monitor(dd_test* t, ui_window* w, test_ui_host_ctx* hc, con
 		const draw_font font = df_monitor_font_code(hc->text_cache, 1.0f);
 		const df_sid_monitor_geometry small = df_sid_fit_monitor((ld_rect){0, 0, 220, 300}, 1.0, 200, hc->text_cache,
 		                                                         font, 0, NULL, true, false);
-		DD_EXPECT(t, small.fits && small.panel.bottom <= 300 && small.next_tune.right <= 220 &&
-		                 small.next_tune.right > small.next_tune.left);
+		DD_EXPECT(t, small.fits && small.panel.bottom <= 300 && small.tune_chip_count > 1 &&
+		                 small.tune_chips[small.tune_chip_count - 1].right <= 220);
+		sid.drawn = small;
+		sid.layout_bounds = (ld_rect){0, 0, 220, 300};
+		sid.layout_songs = 200;
+		ui_input scroll = {.kind = UI_IN_WHEEL, .delta = {.y = 1.0f},
+		                   .at = {(float)small.tune_chips[0].left, (float)small.tune_chips[0].top}};
+		DD_EXPECT(t, df_sid_monitor_pointer(&sid, NULL, &scroll) == UI_DONE && sid.first_tune == 1);
+		scroll.kind = UI_IN_POINTER_DOWN;
+		scroll.button = UI_POINTER_LEFT;
+		scroll.at = (ld_pointf){(float)small.tune_scroll.right - 1.0f, (float)small.tune_scroll.top};
+		DD_EXPECT(t, df_sid_monitor_pointer(&sid, NULL, &scroll) == UI_DONE &&
+		                 sid.first_tune + (int32_t)small.tune_chip_count == 200);
 		DD_EXPECT(t, !df_sid_fit_monitor((ld_rect){0, 0, 40, 12}, 1.0, 200, hc->text_cache, font, 0, NULL, true, false)
 		                  .fits);
 	}
@@ -4419,9 +4428,19 @@ static void exercise_monitor(dd_test* t, ui_window* w, test_ui_host_ctx* hc, con
 	{
 		df_tracker_monitor_state tracker;
 		df_tracker_monitor_init(&tracker, s->display, true);
-		df_tracker_monitor_paint(&tracker, view, &paint);
+		ui_paint_event tracker_paint = paint;
+		if (ops->type == DF_VIEW_TYPE_MEDIA)
+		{
+			tracker_paint.pixels = df_media_view_monitor_bounds_for_tests();
+			DD_EXPECT(t, tracker_paint.pixels.bottom > bounds.top && tracker_paint.pixels.bottom < bounds.bottom);
+		}
+		df_tracker_monitor_paint(&tracker, view, &tracker_paint);
 		button = tracker.follow;
 		ui_paint_event short_paint = paint;
+		short_paint.pixels = (ld_rect){0, 0, 2400, 1600};
+		df_tracker_monitor_paint(&tracker, view, &short_paint);
+		DD_EXPECT(t, tracker.rows_visible == 33 && tracker.font_scale == paint.scale &&
+		                 tracker.status.left > 0 && tracker.status.top > 0);
 		short_paint.pixels = (ld_rect){0, 0, 1248, 150};
 		df_tracker_monitor_paint(&tracker, view, &short_paint);
 		DD_EXPECT(t, tracker.rows_visible > 0 && tracker.grid.bottom <= 150);
@@ -6139,6 +6158,35 @@ static void should_fit_items_monitors_and_separate_playback_times(dd_test* t)
 			if (video && timeline.id != 0)
 			{
 				DD_EXPECT_NEAR(t, 250.0, timeline.value, 0.1);
+				/* A playback tick moves the transport, not the video frame or its selection panel. */
+				ui_view* view = df_view_items_ops.view();
+				const ui_picture_state* picture = NULL;
+				for (uint32_t row = 0; row < view->count; ++row)
+				{
+					if (view->def[row].kind == UI_PICTURE && view->def[row].style == UI_PICTURE_VIDEO)
+					{
+						picture = ui_state(view, view->def[row].id);
+						break;
+					}
+				}
+				DD_EXPECT(t, picture != NULL);
+				if (picture != NULL)
+				{
+					const uint32_t frames = picture->frames;
+					const df_av_play_state before = df_av_session_state(d->session);
+					df_av_session_set_state(d->session, DF_AV_PLAY_PLAYING);
+					d->position_override = 70.0;
+					st->hc.now_sec += 0.1;
+					ui_window_tick(st->w, st->hc.now_sec);
+					zoom_stage_frame(st);
+					const ui_snapshot_node moved = expect_playback_times(t, st, 60, 120);
+					DD_EXPECT_NEAR(t, 500.0, moved.value, 0.1);
+					DD_EXPECT_EQ_U64(t, frames, picture->frames);
+					df_av_session_set_state(d->session, before);
+					d->position_override = 40.0;
+					df_view_items_update_playback(s);
+					zoom_stage_frame(st);
+				}
 				expect_playback_options(t, st, &timeline);
 				const ld_pointf seek = {(float)timeline.x + 0.75f * (float)timeline.width,
 				                        (float)timeline.y + 0.5f * (float)timeline.height};

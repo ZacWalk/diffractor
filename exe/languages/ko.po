@@ -58,8 +58,8 @@ msgstr "Diffractor는 사진, 동영상, 음악을 원래 있던 자리에서 �
 msgid "Diagnostics information was sent to Diffractor HQ."
 msgstr "진단 정보가 Diffractor HQ로 전송되었습니다."
 
-msgid "Releases - Diffractor"
-msgstr "릴리스 - Diffractor"
+msgid "Release notes"
+msgstr "릴리스 정보"
 
 msgid "Workflow Tags"
 msgstr "워크플로 태그"
@@ -163,8 +163,8 @@ msgstr "업데이트(&U)"
 msgid "Donate"
 msgstr "기부"
 
-msgid "Diffractor can be used for free. If you find it useful, please help the project by donating."
-msgstr "Diffractor는 무료로 사용할 수 있습니다. 도움이 되셨다면 기부를 통해 프로젝트를 도와주세요."
+msgid "Diffractor is free. Donations help fund development."
+msgstr "Diffractor는 무료입니다. 후원금은 개발에 사용됩니다."
 
 msgid "Donate online."
 msgstr "온라인으로 기부하세요."
@@ -397,8 +397,8 @@ msgstr "큰 항목을 노란색으로 강조 표시"
 msgid "Import"
 msgstr "가져오기"
 
-msgid "Keyboard reference"
-msgstr "키보드 참조"
+msgid "Keyboard shortcuts"
+msgstr "바로 가기 키"
 
 msgid "Approved"
 msgstr "승인됨"
@@ -1657,11 +1657,11 @@ msgstr "{}에 수정 사항이 있습니다"
 msgid "Separate each artist with a comma ',' or slash '/'"
 msgstr "각 아티스트를 쉼표 ',' 또는 슬래시 '/'로 구분하세요."
 
-msgid "Help or more information"
-msgstr "도움말 또는 추가 정보"
+msgid "Help and support"
+msgstr "도움말 및 지원"
 
-msgid "Send anonymous log information to Diffractor HQ."
-msgstr "익명의 로그 정보를 Diffractor HQ로 보냅니다."
+msgid "Share diagnostic logs with Diffractor HQ."
+msgstr "진단 로그를 Diffractor 개발팀과 공유합니다."
 
 msgid "Tags can be removed by prefixing with a minus: -remove"
 msgstr "-remove 접두사를 붙여서 태그를 제거할 수 있습니다."
@@ -3064,10 +3064,10 @@ msgid_plural "{count} items here"
 msgstr[0] "여기에 1개 항목"
 msgstr[1] "여기에 {count}개 항목"
 
-msgid "Reading your collection - 1 item so far. Folders open and play now; search, duplicates and the map fill in as it reads."
-msgid_plural "Reading your collection - {count} items so far. Folders open and play now; search, duplicates and the map fill in as it reads."
-msgstr[0] "컬렉션을 읽는 중 - 지금까지 1개 항목. 폴더는 지금 바로 열고 재생할 수 있으며, 검색, 중복 및 지도는 읽는 동안 채워집니다."
-msgstr[1] "컬렉션을 읽는 중 - 지금까지 {count}개 항목. 폴더는 지금 바로 열고 재생할 수 있으며, 검색, 중복 및 지도는 읽는 동안 채워집니다."
+msgid "Reading your collection - 1 item so far. You can keep browsing."
+msgid_plural "Reading your collection - {count} items so far. You can keep browsing."
+msgstr[0] "컬렉션을 읽는 중 - 지금까지 1개 항목. 계속 둘러볼 수 있습니다."
+msgstr[1] "컬렉션을 읽는 중 - 지금까지 {count}개 항목. 계속 둘러볼 수 있습니다."
 
 msgid "Set rating to 1 star"
 msgid_plural "Set rating to {count} stars"
@@ -4848,3 +4848,35 @@ msgstr "사이드카 복사를 안전하게 실행 취소할 수 없습니다. '
 
 msgid "File moved. Could not remove the original sidecar '{}'."
 msgstr "파일이 이동되었습니다. 원본 사이드카 '{}'을(를) 제거할 수 없습니다."
+
+msgid "Search all shortcuts by action or key"
+msgstr "작업 또는 키로 모든 바로 가기 키 검색"
+
+msgid "Search results"
+msgstr "검색 결과"
+
+msgid "No matching shortcuts"
+msgstr "일치하는 바로 가기 키가 없습니다"
+
+msgid "Copy all shortcuts"
+msgstr "모든 바로 가기 키 복사"
+
+msgid "About"
+msgstr "정보"
+
+msgid "Version {}  ·  Build {}"
+msgstr "버전 {}  ·  빌드 {}"
+
+msgid "Diagnostics"
+msgstr "진단"
+
+msgid "Send logs"
+msgstr "로그 보내기"
+
+msgid "Support Diffractor"
+msgstr "Diffractor 후원"
+
+msgid "{count} shortcut"
+msgid_plural "{count} shortcuts"
+msgstr[0] "바로 가기 키 {count}개"
+msgstr[1] "바로 가기 키 {count}개"
